@@ -114,9 +114,15 @@ impl TypeScriptParser {
 
         // Walk the AST and extract symbols
         self.extract_symbols(root_node, source_bytes, &mut module, file_path, None, None);
+        let excluded = crate::ast::route_guard::excluded_line_ranges(
+            root_node,
+            source_bytes,
+            crate::ast::route_guard::SourceLang::TypeScript,
+        );
         crate::ast::polyglot_parser::extract_routes_and_http_calls_from_source(
             file_path,
             source,
+            &excluded,
             &mut module,
         );
 
@@ -525,6 +531,10 @@ fn try_extract_express_route(
     source: &[u8],
     file_path: &Path,
 ) -> Option<ChronosNode> {
+    if crate::ast::route_guard::is_test_path(file_path) {
+        return None;
+    }
+
     let fn_node = node.child_by_field_name("function")?;
 
     if fn_node.kind() != "member_expression" { return None; }
@@ -536,30 +546,64 @@ fn try_extract_express_route(
         return None;
     }
 
-    // Extract the route path from first argument
+    // Require at least 2 arguments: (routePath, handler/middleware...)
     let args_node = node.child_by_field_name("arguments")?;
     let mut cursor = args_node.walk();
-    for arg in args_node.children(&mut cursor) {
-        if matches!(arg.kind(), "string" | "template_string") {
-            let path = node_text(arg, source)
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_string();
-            let route_name = format!("{} {}", method_name, path);
-            let location = node_to_location(node, file_path);
-            let id = NodeId::new(
-                &file_path.to_string_lossy(),
-                &route_name,
-                &NodeKind::ApiRoute,
-            );
-            let mut route_node = ChronosNode::new(
-                id, NodeKind::ApiRoute, route_name.clone(), route_name, location,
-            );
-            route_node.contract_signature = Some(format!("{}:{}", method_name, path));
-            return Some(route_node);
+    let named_args: Vec<_> = args_node.named_children(&mut cursor).collect();
+    if named_args.len() < 2 {
+        return None;
+    }
+
+    let first_arg = named_args[0];
+    if !matches!(first_arg.kind(), "string" | "template_string") {
+        return None;
+    }
+
+    let path = normalize_ts_route_literal(&node_text(first_arg, source));
+    if !path.starts_with('/') && path != "*" {
+        return None;
+    }
+
+    let route_name = format!("{} {}", method_name, path);
+    let location = node_to_location(node, file_path);
+    let id = NodeId::new(
+        &file_path.to_string_lossy(),
+        &route_name,
+        &NodeKind::ApiRoute,
+    );
+    let mut route_node = ChronosNode::new(
+        id, NodeKind::ApiRoute, route_name.clone(), route_name, location,
+    );
+    route_node.contract_signature = Some(format!("{}:{}", method_name, path));
+    Some(route_node)
+}
+
+/// Strip surrounding quotes/backticks and normalize JS template `${...}` segments to `:param`.
+fn normalize_ts_route_literal(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let inner = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .or_else(|| trimmed.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
+        .unwrap_or(trimmed);
+
+    let mut out = String::with_capacity(inner.len());
+    let mut rest = inner;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find('}') {
+            out.push_str(":param");
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
         }
     }
-    None
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
 /// Compute static complexity heuristics from a function/method AST node.
@@ -715,6 +759,48 @@ describe('UserService', () => {
         println!("API routes found: {:?}", module.api_routes.iter().map(|r| &r.name).collect::<Vec<_>>());
         // Should detect Express routes
         assert!(!module.api_routes.is_empty(), "Should detect Express routes");
+    }
+
+    #[test]
+    fn test_express_route_filter_rejects_non_route_get_and_normalizes_templates() {
+        let mut parser = TypeScriptParser::new().expect("Parser init failed");
+        let src = r#"
+const binaryPath = config.get<string>('mcpBinaryPath');
+const cached = cache.get('/key');
+router.get('/users/:id', handler);
+app.post(`/api/${v}/x`, handleCreate);
+app.use('*', fallbackHandler);
+"#;
+        let module = parser
+            .parse_source(Path::new("src/routes/api.ts"), src)
+            .expect("Parse failed");
+
+        let names: Vec<&str> = module.api_routes.iter().map(|r| r.name.as_str()).collect();
+        assert!(
+            !names.iter().any(|n| n.contains("mcpBinaryPath")),
+            "config.get('mcpBinaryPath') must not be treated as ApiRoute: {:?}",
+            names
+        );
+        assert!(
+            !names.iter().any(|n| n.contains("/key")),
+            "1-arg cache.get('/key') must not be treated as ApiRoute: {:?}",
+            names
+        );
+        assert!(
+            names.contains(&"GET /users/:id"),
+            "Expected GET /users/:id, got {:?}",
+            names
+        );
+        assert!(
+            names.contains(&"POST /api/:param/x"),
+            "Expected normalized template route POST /api/:param/x without backticks, got {:?}",
+            names
+        );
+        assert!(
+            names.contains(&"USE *"),
+            "Expected wildcard route USE *, got {:?}",
+            names
+        );
     }
 
     #[test]

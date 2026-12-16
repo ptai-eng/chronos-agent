@@ -45,9 +45,15 @@ impl RustParser {
         }).count();
 
         self.visit_node(root, src_bytes, path, &mut module, false, None);
+        let excluded = crate::ast::route_guard::excluded_line_ranges(
+            root,
+            src_bytes,
+            crate::ast::route_guard::SourceLang::Rust,
+        );
         crate::ast::polyglot_parser::extract_routes_and_http_calls_from_source(
             path,
             source,
+            &excluded,
             &mut module,
         );
         Ok(module)

@@ -1,0 +1,228 @@
+{
+  "schema_version": "1.0",
+  "workspace": "CHRONOS-AGENT",
+  "scip_index": "index.scip",
+  "metrics": {
+    "precision": 0.8760806916426513,
+    "internal_recall": 0.5654596100278552,
+    "matched_chronos_edges": 1216,
+    "false_chronos_edges": 172,
+    "verifiable_chronos_edges": 1388,
+    "unverifiable_chronos_edges": 352,
+    "in_scope_chronos_edges": 1740,
+    "total_chronos_edges": 1810,
+    "matched_oracle_calls": 1218,
+    "total_oracle_calls": 2154,
+    "internal_fn_defs": 741,
+    "homonym_false_edges": 148,
+    "homonym_false_edge_share": 0.8604651162790697
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "new",
+      "false_edges": 90,
+      "homonym_false_edges": 81,
+      "chronos_target_files": [
+        "chronos-core/src/ast/dispatcher.rs",
+        "chronos-core/src/ast/polyglot_parser.rs",
+        "chronos-core/src/ast/py_parser.rs",
+        "chronos-core/src/ast/rs_parser.rs",
+        "chronos-core/src/ast/ts_parser.rs",
+        "chronos-core/src/blast_radius/impact_matrix.rs",
+        "chronos-core/src/contract/signature.rs",
+        "chronos-core/src/graph/query.rs",
+        "chronos-core/src/graph/schema.rs",
+        "chronos-core/src/mutation/arena.rs",
+        "chronos-core/src/mutation/operators.rs",
+        "chronos-core/src/telemetry/adapter.rs",
+        "chronos-mcp/src/state.rs"
+      ]
+    },
+    {
+      "callee_name": "open",
+      "false_edges": 17,
+      "homonym_false_edges": 17,
+      "chronos_target_files": [
+        "chronos-core/src/graph/persistent.rs",
+        "chronos-core/src/session.rs"
+      ]
+    },
+    {
+      "callee_name": "all_nodes",
+      "false_edges": 13,
+      "homonym_false_edges": 13,
+      "chronos_target_files": [
+        "chronos-core/src/ast/ts_parser.rs",
+        "chronos-core/src/graph/schema.rs"
+      ]
+    },
+    {
+      "callee_name": "parse",
+      "false_edges": 5,
+      "homonym_false_edges": 5,
+      "chronos_target_files": [
+        "chronos-core/src/ast/refactor.rs",
+        "chronos-core/src/lsp/discovery.rs"
+      ]
+    },
+    {
+      "callee_name": "parse_source",
+      "false_edges": 5,
+      "homonym_false_edges": 5,
+      "chronos_target_files": [
+        "chronos-core/src/ast/polyglot_parser.rs",
+        "chronos-core/src/ast/ts_parser.rs"
+      ]
+    },
+    {
+      "callee_name": "ok",
+      "false_edges": 5,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "chronos-mcp/src/protocol.rs"
+      ]
+    },
+    {
+      "callee_name": "default",
+      "false_edges": 4,
+      "homonym_false_edges": 4,
+      "chronos_target_files": [
+        "chronos-core/src/graph/schema.rs",
+        "chronos-core/src/mutation/watchdog.rs"
+      ]
+    },
+    {
+      "callee_name": "from_ts_node",
+      "false_edges": 4,
+      "homonym_false_edges": 4,
+      "chronos_target_files": [
+        "chronos-core/src/ast/edit.rs"
+      ]
+    },
+    {
+      "callee_name": "index_file",
+      "false_edges": 4,
+      "homonym_false_edges": 4,
+      "chronos_target_files": [
+        "chronos-core/src/contract/broker.rs",
+        "chronos-core/src/session.rs"
+      ]
+    },
+    {
+      "callee_name": "parse_file",
+      "false_edges": 4,
+      "homonym_false_edges": 4,
+      "chronos_target_files": [
+        "chronos-core/src/ast/ts_parser.rs"
+      ]
+    },
+    {
+      "callee_name": "is_hydrated",
+      "false_edges": 3,
+      "homonym_false_edges": 3,
+      "chronos_target_files": [
+        "chronos-core/src/graph/schema.rs"
+      ]
+    },
+    {
+      "callee_name": "with_strict",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "chronos-core/src/mutation/arena.rs"
+      ]
+    },
+    {
+      "callee_name": "from_str_loose",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "chronos-core/src/graph/agents_md.rs",
+        "chronos-core/src/registry.rs"
+      ]
+    },
+    {
+      "callee_name": "parse_str",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "chronos-core/src/ast/py_parser.rs",
+        "chronos-core/src/ast/rs_parser.rs"
+      ]
+    },
+    {
+      "callee_name": "run",
+      "false_edges": 2,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-cli/src/commands/status.rs",
+        "chronos-core/src/mutation/arena.rs"
+      ]
+    },
+    {
+      "callee_name": "with_config",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "chronos-core/src/mutation/arena.rs"
+      ]
+    },
+    {
+      "callee_name": "description",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/contract/signature.rs"
+      ]
+    },
+    {
+      "callee_name": "resolve_symbols",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/ast/edit.rs"
+      ]
+    },
+    {
+      "callee_name": "short_symbol_name",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/ast/refactor.rs"
+      ]
+    },
+    {
+      "callee_name": "as_str",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "chronos-core/src/ast/symbol_editor.rs"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 5746,
+    "oracle_files": 87,
+    "chronos_files": 86,
+    "shared_files": 76,
+    "oracle_only_files": 11,
+    "chronos_only_files": 10,
+    "out_of_scope_chronos_edges": 70,
+    "verifiable_edge_ratio": 0.7977011494252874
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, trait-object dynamic dispatch (dyn Trait), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge deduplicates Calls edges per (caller, callee) pair keeping only the first call_site_line; subsequent calls to the same callee inside one function are not stored as separate graph edges.",
+    "352 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "70 CHRONOS edges originated in 10 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring.",
+    "11 files indexed by SCIP had no corresponding nodes in the CHRONOS workspace graph."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

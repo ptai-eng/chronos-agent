@@ -8,12 +8,12 @@
     "source": "github",
     "id": "1346047813"
   },
-  "version": "1.8.1",
+  "version": "1.8.2",
   "websiteUrl": "https://github.com/ptai-eng/chronos-agent",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/ptai-eng/chronos-agent:1.8.1",
+      "identifier": "ghcr.io/ptai-eng/chronos-agent:1.8.2",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"

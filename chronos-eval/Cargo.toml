@@ -1,0 +1,25 @@
+[package]
+name = "chronos-eval"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "SCIP ground-truth evaluation harness for CHRONOS-AGENT call-graph precision and recall"
+
+[[bin]]
+name = "chronos-eval"
+path = "src/main.rs"
+
+[dependencies]
+chronos-core = { path = "../chronos-core" }
+scip = "0.10.0"
+protobuf = "=3.7.2"
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

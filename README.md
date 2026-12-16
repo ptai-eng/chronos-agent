@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/chronos_hero_banner.jpg" alt="CHRONOS-AGENT Tactile Hardware Banner" width="100%" style="border-radius: 12px;"/>
+  <img src="assets/chronos_hero_banner.svg" alt="CHRONOS-AGENT — Single-Binary Rust MCP Engine for Gated Code Editing" width="100%"/>
 </p>
 
 <h1 align="center">CHRONOS-AGENT</h1>
@@ -9,19 +9,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ptai-eng/chronos-agent/releases/tag/v1.8.1"><img src="https://img.shields.io/badge/Version-1.8.1-111827?style=flat-square" alt="Version 1.8.1"></a>
   <a href="https://www.npmjs.com/package/@ptai-eng/chronos-mcp"><img src="https://img.shields.io/npm/v/@ptai-eng/chronos-mcp?style=flat-square&color=CB3837&logo=npm&logoColor=white" alt="npm @ptai-eng/chronos-mcp"></a>
   <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.ptai-eng/chronos-agent"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.ptai--eng%2Fchronos--agent-0F766E?style=flat-square" alt="Official MCP Registry"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=ptai-eng.chronos-agent"><img src="https://img.shields.io/badge/VS%20Code%20Marketplace-CHRONOS%20Agent-007ACC?style=flat-square&logo=visualstudiocode&logoColor=white" alt="VS Code Marketplace"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-2021%20Edition-EB6C36?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition"></a>
-  <a href="./chronos-core/tests"><img src="https://img.shields.io/badge/Tests-157%2F157%20Passing-1A7F5A?style=flat-square" alt="Tests 157/157 Passing"></a>
   <a href="https://spec.modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-14%20Tools%20%282025--11--25%29-2E5AA8?style=flat-square" alt="MCP Protocol 14 Tools"></a>
   <a href="./SECURITY.md"><img src="https://img.shields.io/badge/Security-Local--First-B42318?style=flat-square" alt="Local-First Security"></a>
   <a href="https://glama.ai/mcp/servers/ptai-eng/chronos-agent"><img src="https://glama.ai/mcp/servers/ptai-eng/chronos-agent/badges/score.svg" alt="Glama MCP Score"></a>
 </p>
 
 <p align="center">
-  <img src="assets/chronos_demo.gif" alt="CHRONOS-AGENT v1.8.1 Terminal Demo: 1-Call Explore, Stage 2 Signature Gate &amp; Edge-Verified Rename" width="96%"/>
+  <img src="assets/chronos_demo.gif" alt="CHRONOS-AGENT Terminal Demo: 1-Call Explore, Stage 2 Signature Gate &amp; Edge-Verified Rename" width="96%"/>
 </p>
 
 ## 30-Second Quickstart
@@ -43,7 +41,7 @@ irm https://raw.githubusercontent.com/ptai-eng/chronos-agent/main/scripts/instal
 curl -fsSL https://raw.githubusercontent.com/ptai-eng/chronos-agent/main/scripts/install.sh | sh
 ```
 
-*(Other options: **Homebrew** via `brew install ptai-eng/tap/chronos` / [`packaging/homebrew/chronos.rb`](./packaging/homebrew/chronos.rb), [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) via `cargo binstall --git https://github.com/ptai-eng/chronos-agent chronos-cli chronos-mcp`, or OCI container `docker run -i --rm -v "${PWD}:/workspace" ghcr.io/ptai-eng/chronos-agent:1.8.1` via the [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.ptai-eng/chronos-agent).)*
+*(Other options: **Homebrew** via `brew install ptai-eng/tap/chronos` / [`packaging/homebrew/chronos.rb`](./packaging/homebrew/chronos.rb), [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall) via `cargo binstall --git https://github.com/ptai-eng/chronos-agent chronos-cli chronos-mcp`, or OCI container `docker run -i --rm -v "${PWD}:/workspace" ghcr.io/ptai-eng/chronos-agent:latest` via the [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.ptai-eng/chronos-agent). All release downloads verify `SHA256SUMS.txt` before extraction.)*
 
 Bootstrap configs for Codex, Antigravity, Claude Code, Cursor, OpenCode, Windsurf, Copilot, and Cline in any workspace:
 
@@ -76,7 +74,7 @@ Or drop `@ptai-eng/chronos-mcp` (or `chronos-mcp`) directly into any MCP client 
 ## Table of Contents
 
 - [Why CHRONOS vs. Serena & Built-in Grep](#why-chronos-vs-serena--built-in-grep)
-- [What's New in v1.8.1 & v1.8.0](#whats-new-in-v181--v180)
+- [Core Subsystems & Verification Guarantees](#core-subsystems--verification-guarantees)
 - [Core Architecture](#core-architecture)
 - [Capability Matrix](#capability-matrix)
 - [14 Canonical MCP Tools](#14-canonical-mcp-tools)
@@ -90,46 +88,29 @@ Or drop `@ptai-eng/chronos-mcp` (or `chronos-mcp`) directly into any MCP client 
 
 Coding agents normally inspect repositories with sequential `grep` + line-range reads and apply raw string diffs without knowing who calls a function or whether `foo` also appears as an unrelated local variable.
 
-| Aspect | Built-in Agent Grep / Line Edits | Daemon LSP MCPs (e.g. Serena) | **CHRONOS-AGENT v1.8.1** |
+| Aspect | Built-in Agent Grep / Line Edits | Daemon LSP MCPs (e.g. Serena) | **CHRONOS-AGENT** |
 | :--- | :--- | :--- | :--- |
 | **Runtime Model** | Text regex per turn | Background language server daemon per language | **Single Rust binary (`<15ms` queries, zero daemon)** |
 | **Symbol Editing Safety** | Trusts stale line numbers / diff hunks | LSP offsets + text rewrite | **Fresh Tree-sitter re-parse on every write + 2-Stage Gate** (`syntax_error` & `blocked_requires_force` when signature changes on callers) |
 | **Multi-File Rename** | Global text search/replace risks corrupting locals & comments | Compiler/LSP reference list | **AST identifier classification** separating `verified_edits` (`CALLS`/`TESTS`/imports) from `candidate_sites` (`obj.method()`, shadowed locals) + atomic rollback |
 | **Impact & Test Awareness** | None | Caller references when server is warm | **KuzuDB graph + Git co-change coupling + Reverse-BFS entrypoints (`verification_surfaces`) + Mutation testing** |
-| **Hybrid Disambiguation (`v1.8.1`)** | Zero semantic guarantees | Full compiler type resolution when LSP compiles cleanly | **Default zero-daemon (`<15ms`), plus opt-in Hybrid `LspSemanticAdapter` (`use_lsp: true` / `chronos lsp-hydrate`):** disambiguates `obj.method()` candidates with graceful AST fallback |
+| **Hybrid Disambiguation** | Zero semantic guarantees | Full compiler type resolution when LSP compiles cleanly | **Default zero-daemon (`<15ms`), plus opt-in Hybrid `LspSemanticAdapter` (`use_lsp: true` / `chronos lsp-hydrate`):** disambiguates `obj.method()` candidates with graceful AST fallback |
 
 ---
 
-## What's New in v1.8.1 & v1.8.0
+## Core Subsystems & Verification Guarantees
 
-### `v1.8.1` Highlights
-- **Opt-In Hybrid `LspSemanticAdapter` & `chronos lsp-hydrate`:** Resolves `rust-analyzer`, `typescript-language-server` (`.cmd` wrapper on Windows), `pyright`, `gopls`, `clangd`, and `jdtls` over `Content-Length` stdio JSON-RPC with `60s`/`15s` timeouts, UTF-16 byte mapping, `use_lsp` promotion of `obj.method()` `candidate_sites`, and deterministic AST fallback (`coverage.completeness = "partial"`).
-- **Polyglot `safe_delete` Interface & Override Guards:** Blocks unsafe deletions across TypeScript (`implements` / `override`), Java (`@Override` / `implements`), and Go (structural cross-file `interface` satisfaction), in addition to Rust trait impls.
-- **MCP Spec & Token Optimization:** Suppresses illegal responses to JSON-RPC notifications, decodes `file://` Windows/POSIX `rootUri`s, negotiates MCP `protocolVersion` up to `2025-11-25`, emits `ToolAnnotations` (`readOnlyHint`, `destructiveHint`), and compacts `chronos_explore` payloads (**-69% to -72% estimated tokens** and **3x–4x fewer round-trips** vs. grep+read in [`benchmarks/`](./benchmarks/README.md)).
-- **Release Parity & Homebrew Formula:** Added [`scripts/check_version_sync.py`](./scripts/check_version_sync.py) CI guard and [`packaging/homebrew/chronos.rb`](./packaging/homebrew/chronos.rb).
+`CHRONOS-AGENT` operates as a gated **read + edit + refactor + script + evaluate** workspace engine across 7 language families (`.ts`/`.tsx`/`.js`/`.jsx`, `.py`, `.rs`, `.go`, `.c`/`.cpp`, `.java`):
 
-### `v1.8.0` Core Release
-
-`v1.8.0` turns `CHRONOS-AGENT` into a gated **read + edit + refactor + script** workspace engine across 7 language families (`.ts`/`.tsx`/`.js`/`.jsx`, `.py`, `.rs`, `.go`, `.c`/`.cpp`, `.java`):
-
-| Subsystem | v1.8.0 Upgrade |
+| Subsystem | Capabilities & Safety Guards |
 | :--- | :--- |
 | **1. Fresh-Parse AST Editing (`chronos_edit_symbol` #13 & `chronos edit`)** | Reads current bytes from disk and parses a fresh Tree-sitter CST before every edit (`declaration_span` vs. `full_symbol_span`). Deduplicates `#[attributes]`, `@decorators`, and doc-comments, matches target column indentation, preserves UTF-8 BOM & `CRLF`/`LF` via `AtomicFileWriter`, and enforces a **2-Stage Gate** (Stage 1 syntax gate + Stage 2 signature contract & `fan_in > 0` check). |
-| **2. Edge-Verified Refactoring (`chronos_refactor_symbol` #14, `chronos rename`, `chronos delete`)** | Classifies AST identifiers while skipping comments and string literals, protects module-path prefixes (`use crate::math::math;`), blocks `blocked_ambiguous_rename` on candidates/homonyms/unresolved calls without `--force`, validates syntax on 100% of touched files before transactional rollback-safe commit, and hardens `safe_delete` against callers, tests, `ApiRoute`s, entrypoints, `pub`/export coverage gaps, and Rust trait impls. |
-| **3. Progressive `Class/*` & Batch `chronos_explore` (#12)** | Supports `Class/*` wildcard outlines (with per-`impl` `NodeId` isolation in Rust), `include_body: false` signature outlines, `depth` child expansion, batch `queries[]`, and inline `include_blast_radius`. |
+| **2. Edge-Verified Refactoring (`chronos_refactor_symbol` #14, `chronos rename`, `chronos delete`)** | Classifies AST identifiers while skipping comments and string literals, protects module-path prefixes (`use crate::math::math;`), blocks `blocked_ambiguous_rename` on candidates/homonyms/unresolved calls without `--force`, validates syntax on 100% of touched files before transactional rollback-safe commit, and hardens `safe_delete` against callers, tests, `ApiRoute`s, entrypoints, `pub`/export coverage gaps, and polyglot interface/trait overrides (Rust, TypeScript, Java, Go). |
+| **3. Opt-In Hybrid LSP & Progressive `chronos_explore` (#12)** | Supports `Class/*` wildcard outlines (with per-`impl` `NodeId` isolation in Rust), `include_body: false` signature outlines, `depth` child expansion, batch `queries[]`, inline `include_blast_radius`, and opt-in `LspSemanticAdapter` (`rust-analyzer`, `typescript-language-server`, `pyright`, `gopls`, `clangd`, `jdtls`). Delivers **-69% to -72% estimated tokens** and **3x–4x fewer round-trips** vs. grep+read in [`benchmarks/`](./benchmarks/README.md). |
 | **4. Sandboxed `rhai` 5D Script Engine (`chronos_explore.script`, `chronos eval`, `chronos repl`)** | Embeds `rhai` (`Engine::new_raw()`, bounded at `50_000` ops, zero disk/network/shell I/O) with strict dual profiles: `ScriptProfile::ReadOnly` for MCP & `--readonly` CLI, and `ScriptProfile::FullCli` for gated CLI scripts and interactive REPL sessions. |
-| **5. `AtomicFileWriter` & `xxHash64` Deduplication** | Transactional multi-file writes roll back all prior modified files on disk error; `WorkspaceSession::index_file` caches `last_indexed_hashes` to skip redundant `FileWatcher` bursts in `<0.2ms`. |
+| **5. `AtomicFileWriter`, `xxHash64` Sync & SCIP Eval Harness** | Transactional multi-file writes roll back all prior modified files on disk error; `WorkspaceSession::index_file` caches `last_indexed_hashes` to skip redundant watcher bursts in `<0.2ms`; [`benchmarks/eval/`](./benchmarks/eval/README.md) scores static call-graph precision and internal recall directly against `rust-analyzer scip`. |
 
-<details>
-<summary><strong>Previous Releases (v1.7.0, v1.6.0, v1.5.0, v1.4.0, v1.3.0 &amp; v1.2.0)</strong></summary>
-
-- **v1.7.0:** Consolidated `WorkspaceSession`, canonical `ToolRegistry` / `McpToolRegistry` (zero schema drift), Schema v2 `GraphRepository`, `_meta.contract_alerts` middleware, 24k `max_answer_chars` UTF-8 budgeting, and upgraded embedded KuzuDB to single-file `0.11.3` (`cxx-build = 1.0.138`) fixing Linux GCC 15 CI aborts.
-- **v1.6.0:** Added `chronos_explore`, Reverse-BFS `verification_surfaces`, line-anchored `structured_findings`, 4-Angle Review Audit (`Reuse`, `Efficiency`, `Simplification`, `Altitude`), `<20ms` lifecycle hooks (`chronos hook`), and the 20-file multi-agent scaffolder.
-- **v1.5.0:** Added `chronos init`, `chronos agents-md`, `chronos schema` exporter (OpenAI, Anthropic, Gemini, Codex TOML, MCP), and `SECURITY.md`.
-- **v1.4.0:** Added KuzuDB `xxHash64` incremental sync, cross-boundary HTTP route stitching (`/{*}`), Git `CO_CHANGES_WITH` co-change mining, single-compile `CHRONOS_MUTANT_ID` Super-Mutant evaluation, and offline telemetry hydration (`.cpuprofile`, Speedscope, Folded Flamegraph, OTLP JSON).
-- **v1.3.0 & v1.2.0:** Polyglot 7-language Tree-sitter parser, interprocedural `transitive_loop_depth` / $O(N^2)$ loop scan detection, read-only OpenCypher (`chronos_query_graph`), BM25 search, Label Propagation clustering, PageRank `confidence_interval`, and `chronos diff --ci`.
-
-</details>
+*(Release history and versioned binaries live on [GitHub Releases](https://github.com/ptai-eng/chronos-agent/releases).)*
 
 ---
 
@@ -235,8 +216,9 @@ chronos arch chronos-core/src
 chronos query "MATCH (n:ChronosNode) WHERE n.transitive_loop_depth >= 2 RETURN n.name, n.transitive_loop_depth LIMIT 10"
 chronos diff --staged --json --ci
 
-# 6. Opt-In Hybrid LSP Reference Hydration (v1.8.1)
+# 6. Opt-In Hybrid LSP Reference Hydration & SCIP Call-Graph Evaluation
 chronos lsp-hydrate src/billing.rs --symbol compute_tax --json
+.\scripts\eval_scip.ps1 -Workspace . -Output benchmarks/eval/baseline.json
 ```
 
 ### Build from Source

@@ -375,4 +375,96 @@ mod tests {
         .unwrap();
         assert_eq!(script_inject_blocked.is_error, Some(true));
     }
+
+    #[test]
+    fn test_mcp_tool_descriptions_and_schemas_lint() {
+        let tools = McpToolRegistry::list_tools(false);
+        assert_eq!(
+            tools.len(),
+            14,
+            "Canonical MCP tool registry must stay capped at 14 tools (ADR-004)"
+        );
+        assert_eq!(McpToolRegistry::list_tools(true).len(), 12);
+
+        let expected_names: std::collections::BTreeSet<&str> = [
+            "chronos_analyze_file",
+            "chronos_query_hotspots",
+            "chronos_blast_radius",
+            "chronos_mutation_gate",
+            "chronos_contract_status",
+            "chronos_query_graph",
+            "chronos_search_graph",
+            "chronos_get_snippet",
+            "chronos_get_architecture",
+            "chronos_hydrate_telemetry",
+            "chronos_generate_agents_md",
+            "chronos_explore",
+            "chronos_edit_symbol",
+            "chronos_refactor_symbol",
+        ]
+        .into_iter()
+        .collect();
+
+        let actual_names: std::collections::BTreeSet<&str> =
+            tools.iter().map(|t| t.name).collect();
+        assert_eq!(
+            actual_names, expected_names,
+            "Canonical MCP tool set drifted from the 14 approved tool names"
+        );
+
+        for tool in &tools {
+            let desc_len = tool.description.chars().count();
+            assert!(
+                (80..=700).contains(&desc_len),
+                "Tool '{}' description length {} must be within 80..=700 chars",
+                tool.name,
+                desc_len
+            );
+
+            let lower = tool.description.to_ascii_lowercase();
+            assert!(
+                lower.contains("use when")
+                    || lower.contains("call before")
+                    || lower.contains("call after"),
+                "Tool '{}' description must include explicit usage guidance ('Use when', 'Call before', or 'Call after')",
+                tool.name
+            );
+
+            let annotations = tool
+                .annotations
+                .as_ref()
+                .unwrap_or_else(|| panic!("Tool '{}' missing ToolAnnotations", tool.name));
+            assert!(
+                !annotations.title.trim().is_empty(),
+                "Tool '{}' annotations.title must be non-empty",
+                tool.name
+            );
+
+            assert_eq!(
+                tool.input_schema.get("type").and_then(Value::as_str),
+                Some("object"),
+                "Tool '{}' input_schema.type must be 'object'",
+                tool.name
+            );
+            let props = tool
+                .input_schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .unwrap_or_else(|| {
+                    panic!("Tool '{}' input_schema.properties must be an object", tool.name)
+                });
+            for (prop_name, prop_schema) in props {
+                let prop_desc = prop_schema
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                assert!(
+                    !prop_desc.trim().is_empty(),
+                    "Tool '{}' parameter '{}' must have a non-empty description",
+                    tool.name,
+                    prop_name
+                );
+            }
+        }
+    }
 }

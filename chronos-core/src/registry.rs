@@ -845,7 +845,7 @@ const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
 pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "chronos_analyze_file",
-        description: "Parse a source file (.ts, .tsx, .js, .py, .rs, .go, .c, .cpp, .java) with CHRONOS's polyglot AST engine and insert all symbols, call edges, cross-language HTTP routes, test edges, and loop/complexity metrics into the 5D Code Graph.",
+        description: "Parse a source file (.ts, .tsx, .js, .py, .rs, .go, .c, .cpp, .java) with CHRONOS's polyglot AST engine and insert all symbols, call edges, HTTP routes, test edges, and loop/complexity metrics into the 5D Code Graph. Call after editing a file to refresh its graph snapshot or run 4-angle review diagnostics.",
         readonly: true,
         annotations: ToolAnnotationsSpec {
             title: "Analyze File (AST + 5D Graph)",
@@ -858,21 +858,21 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_query_hotspots",
-        description: "Query the 5D Code Graph for the top N performance bottlenecks and hot-path functions (using live telemetry or PageRank + O(N^2) loop fallback).",
+        description: "Query the 5D Code Graph for the top N performance bottlenecks and hot-path functions using live telemetry or PageRank + O(N^2) loop fallback. Use when profiling slow paths, auditing algorithmic complexity, or prioritizing optimization targets.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Query Performance Hotspots"),
         params: QUERY_HOTSPOTS_PARAMS,
     },
     ToolSpec {
         name: "chronos_blast_radius",
-        description: "Analyze the blast-radius (change impact) of modifying a specific function or symbol. Returns a risk zone (SAFE/MEDIUM/HIGH/CRITICAL), PageRank centrality, Git temporal co-change partners, confidence interval, coverage completeness, and residual unknowns.",
+        description: "Analyze the blast-radius (change impact) of modifying a symbol. Returns a risk zone (SAFE/MEDIUM/HIGH/CRITICAL), PageRank centrality, Git co-change partners, 95% confidence interval, coverage completeness, and residual unknowns. Call before editing high-centrality hubs or changing public signatures.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Analyze Symbol Blast Radius"),
         params: BLAST_RADIUS_PARAMS,
     },
     ToolSpec {
         name: "chronos_mutation_gate",
-        description: "Run targeted mutation testing on a specific file using CHRONOS's Mutation Arena. Generates mutants, selects covering tests via the 5D Code Graph, runs them in parallel sandboxes, and returns the mutation score.",
+        description: "Run targeted mutation testing on a file using CHRONOS's Mutation Arena: generates synthetic mutants, selects covering tests via the 5D Code Graph, runs them in parallel sandboxes, and returns the mutation score. Call before merging critical logic changes to verify test strength.",
         readonly: true,
         annotations: ToolAnnotationsSpec {
             title: "Run Mutation Gate",
@@ -885,7 +885,7 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_contract_status",
-        description: "Drain the Semantic Contract Broker's Pre-Tool Execution Gate. Returns any pending contract violation alerts detected since the last call.",
+        description: "Drain the Semantic Contract Broker's Pre-Tool Execution Gate and return pending breaking-change alerts detected since the last check. Call after modifying public signatures, exports, or HTTP routes to inspect downstream breakage.",
         readonly: true,
         annotations: ToolAnnotationsSpec {
             title: "Drain Contract Alerts",
@@ -898,35 +898,35 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_query_graph",
-        description: "Execute a Read-Only Cypher query directly against the embedded KuzuDB 5D Code Graph. Every ChronosNode has properties: id, name, qualified_name, kind, file, start_line, end_line, start_byte, end_byte, cognitive_load, cyclomatic, fan_in, fan_out, param_count, sloc, loop_count, loop_depth, transitive_loop_depth, linear_scan_in_loop, alloc_in_loop, is_recursive, is_hydrated, exec_time_p50, exec_time_p99, invocation_count, cpu_percent, is_hot_path, is_bottleneck. Relationship tables: CALLS, CONTAINS, TESTS, IMPORTS, CO_CHANGES_WITH.",
+        description: "Execute a Read-Only Cypher query against the embedded KuzuDB 5D Code Graph. Use when structured search or explore is insufficient for custom traversals. ChronosNode properties: id, name, qualified_name, kind, file, start_line, end_line, start_byte, end_byte, cognitive_load, cyclomatic, fan_in, fan_out, param_count, sloc, loop_count, loop_depth, transitive_loop_depth, linear_scan_in_loop, alloc_in_loop, is_recursive, is_hydrated, exec_time_p50, exec_time_p99, invocation_count, cpu_percent, is_hot_path, is_bottleneck. Relationship tables: CALLS, CONTAINS, TESTS, IMPORTS, CO_CHANGES_WITH.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Query 5D Graph (Read-Only Cypher)"),
         params: QUERY_GRAPH_PARAMS,
     },
     ToolSpec {
         name: "chronos_search_graph",
-        description: "Search the 5D Code Graph using BM25 ranked identifier tokenization (splits camelCase/snake_case), regex pattern matching, degree filtering, and nested-loop complexity filtering.",
+        description: "Search the 5D Code Graph using BM25 ranked identifier tokenization (camelCase/snake_case), regex matching, degree filters, and nested-loop complexity filters. Use when locating symbols by name pattern, fan-in/fan-out bounds, or loop hotspots without reading full files.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Search 5D Code Graph"),
         params: SEARCH_GRAPH_PARAMS,
     },
     ToolSpec {
         name: "chronos_get_snippet",
-        description: "Read the verbatim source code (start_line..=end_line) of a function/class from disk along with its callers, callees, covering tests, PageRank, and AST complexity metrics.",
+        description: "Read the verbatim source code (start_line..=end_line) of a function or class from disk along with its callers, callees, covering tests, PageRank, and AST complexity metrics. Use when inspecting one known symbol's implementation without loading the entire file.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Read Verbatim Symbol Snippet"),
         params: GET_SNIPPET_PARAMS,
     },
     ToolSpec {
         name: "chronos_get_architecture",
-        description: "Get a high-level architecture overview: community clusters (Label Propagation + Cohesion score), language breakdown, entry points, top PageRank hubs, and hidden O(N^2) algorithmic hotspots.",
+        description: "Get a high-level architecture overview: community clusters (Label Propagation + cohesion score), language breakdown, entry points, top PageRank hubs, and hidden O(N^2) hotspots. Use when onboarding to an unfamiliar codebase or planning module boundaries.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Get Architecture Overview"),
         params: GET_ARCHITECTURE_PARAMS,
     },
     ToolSpec {
         name: "chronos_hydrate_telemetry",
-        description: "Hydrate the 4th Dimension (runtime telemetry) of the ChronosGraph from an offline profiler artifact (V8 .cpuprofile JSON, Speedscope/py-spy JSON, Folded Stack Flamegraph text, or OpenTelemetry OTLP trace JSON).",
+        description: "Hydrate the 4th Dimension (runtime telemetry) of the ChronosGraph from an offline profiler artifact (V8 .cpuprofile JSON, Speedscope/py-spy JSON, Folded Stack Flamegraph text, or OpenTelemetry OTLP trace JSON). Call before querying hotspots when live profiler traces are available.",
         readonly: true,
         annotations: ToolAnnotationsSpec {
             title: "Hydrate Runtime Telemetry",
@@ -939,7 +939,7 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_generate_agents_md",
-        description: "Synthesize live, data-driven context rules, skills, and MCP configs from the 5D Code Graph (AGENTS.md, CLAUDE.md, GEMINI.md, .agents/skills/chronos-agent/SKILL.md, .cursor/rules/chronos-5d.mdc) for OpenAI Codex CLI, Google Antigravity, Claude Code, OpenCode, Cursor, Windsurf, Copilot, and Cline.",
+        description: "Synthesize live, data-driven context rules, skills, and MCP configs from the 5D Code Graph (AGENTS.md, CLAUDE.md, GEMINI.md, SKILL.md, .cursor/rules/chronos-5d.mdc) for multi-agent clients. Use when initializing a repository or refreshing agent context after structural changes.",
         readonly: true,
         annotations: ToolAnnotationsSpec {
             title: "Generate Agent Context & Rules",
@@ -952,14 +952,14 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_explore",
-        description: "1-Call Subagent Context Engine (<15ms). Answers code exploration questions in a single call by returning the top BM25/regex matching symbols, wildcard Class/* outlines, signature-only views (include_body=false), inline blast-radius, read-only Rhai 5D scripts, caller/callee chains, verification surfaces, and 4-angle review diagnostics.",
+        description: "1-Call Subagent Context Engine (<15ms) returning top BM25/regex matching symbols, Class/* outlines, signature-only views (include_body=false), inline blast-radius, read-only Rhai 5D scripts, caller/callee chains, verification surfaces, and 4-angle diagnostics. Use when starting a task to orient quickly in one call.",
         readonly: true,
         annotations: ToolAnnotationsSpec::read_only("Explore Codebase (1-Call Context)"),
         params: EXPLORE_PARAMS,
     },
     ToolSpec {
         name: "chronos_edit_symbol",
-        description: "Perform surgical AST-bounded edits (replace_body, insert_before, insert_after) against a fresh disk parse with leading trivia deduplication, indentation/CRLF/BOM preservation, and a 2-stage Tree-sitter syntax + contract blast-radius gate (blocked_requires_force on breaking signature changes with callers unless force=true).",
+        description: "Perform surgical AST-bounded edits (replace_body, insert_before, insert_after) against a fresh disk parse with indentation/CRLF/BOM preservation and a 2-stage Tree-sitter syntax + contract blast-radius gate. Use when modifying a single symbol body safely without fragile line-number patches.",
         readonly: false,
         annotations: ToolAnnotationsSpec {
             title: "Edit Symbol (AST Gated)",
@@ -972,7 +972,7 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_refactor_symbol",
-        description: "Perform graph-edge-verified multi-file refactoring (preview_usages, rename, safe_delete). Separates verified CALLS/TESTS/import edits from ambiguous member-access/shadowed candidate sites, enforces multi-file syntax validation + atomic rollback, and guards public/entrypoint/interface-impl deletions.",
+        description: "Perform graph-edge-verified multi-file refactoring (preview_usages, rename, safe_delete) with syntax validation, atomic rollback, and public/entrypoint/interface-impl delete guards. Call before manual find-and-replace whenever renaming or deleting symbols across files.",
         readonly: false,
         annotations: ToolAnnotationsSpec {
             title: "Refactor Symbol (Edge-Verified)",

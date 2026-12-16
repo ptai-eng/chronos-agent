@@ -13,7 +13,7 @@ def parse_sums(path: Path) -> dict[str, str]:
         parts = line.strip().split()
         if len(parts) >= 2:
             digest = parts[0]
-            filename = Path(parts[-1]).name
+            filename = Path(parts[-1].lstrip("*")).name
             sums[filename] = digest
     return sums
 

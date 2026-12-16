@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="100%" height="100%" role="img" aria-labelledby="arch-title arch-desc">
-  <title id="arch-title">CHRONOS-AGENT v1.8.1 — 5D Living Code Intelligence &amp; Symbolic Editing Architecture</title>
+  <title id="arch-title">CHRONOS-AGENT — 5D Living Code Intelligence &amp; Symbolic Editing Architecture</title>
   <desc id="arch-desc">Four-tier system schematic showing 7-Language Tree-sitter AST, Opt-In Hybrid LspSemanticAdapter, Cross-Boundary Route Stitching, Git Temporal Co-Change Coupling, and Runtime Telemetry feeding ChronosGraph + KuzuDB 0.11.3 Incremental Merkle Cache and Sandboxed Rhai Engine, powering Fresh-Parse AST Editing, Edge-Verified Refactoring, Semantic Contract Broker, Super-Mutant Arena, and Blast-Radius Matrix exposed over 14 MCP Tools (MCP 2025-11-25), 8-Client Multi-Agent Scaffolder, CLI, and VS Code HUD (157/157 tests passing).</desc>
   <defs>
     <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -22,7 +22,7 @@
   <rect x="4" y="4" width="1112" height="552" rx="6" fill="none" stroke="rgba(45,49,66,0.14)" stroke-width="1"/>
 
   <!-- Header -->
-  <text x="40" y="36" fill="#eb6c36" font-size="10" font-weight="600" font-family="'Geist Mono', 'SF Mono', Consolas, monospace" letter-spacing="0.14em">SYSTEM ARCHITECTURE // CHRONOS-AGENT V1.8.1</text>
+  <text x="40" y="36" fill="#eb6c36" font-size="10" font-weight="600" font-family="'Geist Mono', 'SF Mono', Consolas, monospace" letter-spacing="0.14em">SYSTEM ARCHITECTURE // CHRONOS-AGENT</text>
   <text x="40" y="64" fill="#2d3142" font-size="24" font-weight="600" font-family="Georgia, 'Instrument Serif', serif">5D Living Code Intelligence, AST Editing &amp; Blast-Radius Harness</text>
   <line x1="40" y1="80" x2="1080" y2="80" stroke="rgba(45,49,66,0.12)" stroke-width="1"/>
 

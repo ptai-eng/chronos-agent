@@ -3,16 +3,16 @@ name: chronos-agent
 description: >-
   Use this skill whenever analyzing code architecture, checking blast-radius impact before refactoring,
   finding O(N^2) nested-loop bottlenecks, querying the 5D Knowledge Graph via OpenCypher or BM25,
-  hydrating runtime telemetry profiles, or running Super-Mutant verification gates in chronos-agent.
+  hydrating runtime telemetry profiles, or running Super-Mutant verification gates in CHRONOS-AGENT.
 ---
 
-# CHRONOS-AGENT 5D Code Intelligence Skill (chronos-agent)
+# CHRONOS-AGENT 5D Code Intelligence Skill (CHRONOS-AGENT)
 
 This skill connects **Google Antigravity (`agy`)**, **Claude Code**, **OpenAI Codex**, and **OpenCode** to the **CHRONOS 5D Living Code Graph** (`chronos-mcp`).
 
-## Primary High-Centrality Hubs in `chronos-agent`
+## Primary High-Centrality Hubs in `CHRONOS-AGENT`
 
-- **Top PageRank Hubs:** `new` (`0.0298`), `lines` (`0.0272`), `compute_line_text_edit` (`0.0260`), `new` (`0.0178`), `as_str` (`0.0139`)
+- **Top PageRank Hubs:** `new` (`0.0237`), `lines` (`0.0225`), `compute_line_text_edit` (`0.0207`), `new` (`0.0169`), `ok` (`0.0156`)
 
 ## Mandatory 4-Step Verification Workflow (14 MCP Tools)
 

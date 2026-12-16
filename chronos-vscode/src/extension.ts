@@ -3,178 +3,288 @@ import { spawn, ChildProcess } from 'child_process';
 import * as readline from 'readline';
 import * as path from 'path';
 import * as fs from 'fs';
-import * as https from 'https';
+import { isSupportedLanguage, renderPanelHtml } from './util';
+import { downloadAndVerifyBinary } from './download';
+
+interface PendingRequest {
+    resolve: (result: unknown) => void;
+    reject: (err: Error) => void;
+    timer: NodeJS.Timeout;
+}
+
+const MCP_PROTOCOL_VERSION = '2025-11-25';
+const MCP_REQUEST_TIMEOUT_MS = 30_000;
 
 let mcpProcess: ChildProcess | null = null;
 let requestId = 1;
-const pendingRequests = new Map<number, (result: any) => void>();
-const outputChannel = vscode.window.createOutputChannel("CHRONOS Agent");
+const pendingRequests = new Map<number, PendingRequest>();
+let outputChannel: vscode.OutputChannel | null = null;
+
+function rejectAllPending(reason: string) {
+    const err = new Error(reason);
+    for (const [id, entry] of pendingRequests.entries()) {
+        clearTimeout(entry.timer);
+        pendingRequests.delete(id);
+        entry.reject(err);
+    }
+}
 
 export async function activate(context: vscode.ExtensionContext) {
+    outputChannel = vscode.window.createOutputChannel('CHRONOS Agent');
+    context.subscriptions.push(outputChannel);
+
+    const extVersion: string =
+        typeof context.extension?.packageJSON?.version === 'string'
+            ? context.extension.packageJSON.version
+            : '1.8.2';
+
     const config = vscode.workspace.getConfiguration('chronos');
     let binaryPath = config.get<string>('mcpBinaryPath');
-    
+
     if (!binaryPath || binaryPath.trim() === '') {
         const ext = process.platform === 'win32' ? '.exe' : '';
         const bundledPath = path.join(context.globalStorageUri.fsPath, `chronos-mcp${ext}`);
-        
+
         if (fs.existsSync(bundledPath)) {
             binaryPath = bundledPath;
         } else {
-            // Ask user to download or configure
             const action = await vscode.window.showWarningMessage(
-                "CHRONOS Agent MCP binary not found. Do you want to download the pre-compiled binary?",
-                "Download", "Configure Path"
+                'CHRONOS Agent MCP binary not found. Do you want to download the pre-compiled binary?',
+                'Download',
+                'Configure Path'
             );
-            
-            if (action === "Download") {
-                binaryPath = await downloadBinary(context);
-                if (!binaryPath) return;
-            } else if (action === "Configure Path") {
-                vscode.commands.executeCommand('workbench.action.openSettings', 'chronos.mcpBinaryPath');
+
+            if (action === 'Download') {
+                binaryPath = await downloadBinary(context, extVersion);
+                if (!binaryPath) {
+                    return;
+                }
+            } else if (action === 'Configure Path') {
+                await vscode.commands.executeCommand('workbench.action.openSettings', 'chronos.mcpBinaryPath');
                 return;
             } else {
                 return;
             }
         }
     }
-    
-    // Start MCP server
-    startMcpServer(binaryPath!);
 
-    // Analyze on file save
-    vscode.workspace.onDidSaveTextDocument(async (doc) => {
-        if (doc.languageId === 'typescript' || doc.languageId === 'javascript') {
-            await analyzeFile(doc.fileName);
-        }
-    });
+    await startMcpServer(binaryPath, extVersion);
 
-    // Commands
     context.subscriptions.push(
+        vscode.workspace.onDidSaveTextDocument(async (doc) => {
+            if (isSupportedLanguage(doc.languageId)) {
+                await analyzeFile(doc.fileName);
+            }
+        }),
         vscode.commands.registerCommand('chronos.analyze', async () => {
             const editor = vscode.window.activeTextEditor;
-            if (editor) await analyzeFile(editor.document.fileName);
+            if (editor) {
+                await analyzeFile(editor.document.fileName);
+            }
         }),
         vscode.commands.registerCommand('chronos.showHotspots', showHotspots),
         vscode.commands.registerCommand('chronos.blastRadius', async () => {
             const symbol = await vscode.window.showInputBox({ prompt: 'Symbol name?' });
-            if (symbol) await showBlastRadius(symbol);
+            if (symbol) {
+                await showBlastRadius(symbol);
+            }
         })
     );
 }
 
-function startMcpServer(binaryPath: string) {
+async function startMcpServer(binaryPath: string, extVersion: string): Promise<void> {
     const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '.';
-    outputChannel.appendLine(`Starting MCP Server from: ${binaryPath}`);
-    
+    outputChannel?.appendLine(`Starting MCP Server from: ${binaryPath}`);
+
     try {
         mcpProcess = spawn(binaryPath, ['--workspace', workspace]);
-        
+
         const rl = readline.createInterface({ input: mcpProcess.stdout! });
         rl.on('line', (line) => {
+            let msg: { id?: number; result?: unknown; error?: { code?: number; message?: string } };
             try {
-                const msg = JSON.parse(line);
-                if (msg.id && pendingRequests.has(msg.id)) {
-                    pendingRequests.get(msg.id)!(msg.result);
-                    pendingRequests.delete(msg.id);
+                msg = JSON.parse(line);
+            } catch {
+                return;
+            }
+            if (typeof msg.id === 'number' && pendingRequests.has(msg.id)) {
+                const entry = pendingRequests.get(msg.id)!;
+                clearTimeout(entry.timer);
+                pendingRequests.delete(msg.id);
+                if (msg.error) {
+                    const errMsg = msg.error.message || JSON.stringify(msg.error);
+                    entry.reject(new Error(`MCP error (${msg.error.code ?? 'unknown'}): ${errMsg}`));
+                } else {
+                    entry.resolve(msg.result);
                 }
-            } catch {}
+            }
         });
 
-        mcpProcess.stderr?.on('data', (data) => {
-            outputChannel.appendLine(`[MCP STDERR] ${data.toString()}`);
+        mcpProcess.stderr?.on('data', (data: Buffer) => {
+            outputChannel?.appendLine(`[MCP STDERR] ${data.toString()}`);
         });
 
-        mcpProcess.on('exit', (code) => {
-            outputChannel.appendLine(`MCP Server exited with code ${code}`);
+        mcpProcess.on('error', (err) => {
+            outputChannel?.appendLine(`MCP Server process error: ${err.message}`);
+            mcpProcess = null;
+            rejectAllPending(`MCP server failed: ${err.message}`);
         });
-        
-        // Initialize
-        sendMcpRequest('initialize', { rootPath: workspace });
-        outputChannel.appendLine("MCP Server started successfully.");
+
+        mcpProcess.on('exit', (code, signal) => {
+            outputChannel?.appendLine(`MCP Server exited (code=${code}, signal=${signal})`);
+            mcpProcess = null;
+            rejectAllPending(`MCP server exited unexpectedly (code=${code}, signal=${signal})`);
+        });
+
+        await sendMcpRequest('initialize', {
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            capabilities: {},
+            clientInfo: {
+                name: 'chronos-vscode',
+                version: extVersion,
+            },
+        });
+        sendMcpNotification('notifications/initialized', {});
+        outputChannel?.appendLine('MCP Server initialized successfully.');
     } catch (e) {
-        vscode.window.showErrorMessage(`Failed to start MCP server: ${e}`);
+        const message = e instanceof Error ? e.message : String(e);
+        outputChannel?.appendLine(`Failed to initialize MCP server: ${message}`);
+        vscode.window.showErrorMessage(`Failed to start CHRONOS MCP server: ${message}`);
     }
 }
 
-function sendMcpRequest(method: string, params: any): Promise<any> {
-    return new Promise((resolve) => {
+function sendMcpNotification(method: string, params: Record<string, unknown>): void {
+    if (!mcpProcess || !mcpProcess.stdin || mcpProcess.stdin.destroyed) {
+        return;
+    }
+    const payload = JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n';
+    mcpProcess.stdin.write(payload);
+}
+
+function sendMcpRequest(method: string, params: Record<string, unknown>): Promise<any> {
+    return new Promise((resolve, reject) => {
+        if (!mcpProcess || !mcpProcess.stdin || mcpProcess.stdin.destroyed) {
+            reject(new Error(`MCP server is not running (cannot invoke '${method}')`));
+            return;
+        }
         const id = requestId++;
-        pendingRequests.set(id, resolve);
+        const timer = setTimeout(() => {
+            pendingRequests.delete(id);
+            reject(new Error(`MCP request '${method}' timed out after ${MCP_REQUEST_TIMEOUT_MS / 1000}s`));
+        }, MCP_REQUEST_TIMEOUT_MS);
+
+        pendingRequests.set(id, { resolve, reject, timer });
         const msg = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
-        mcpProcess?.stdin?.write(msg);
+        mcpProcess.stdin.write(msg, (err) => {
+            if (err && pendingRequests.has(id)) {
+                clearTimeout(timer);
+                pendingRequests.delete(id);
+                reject(err);
+            }
+        });
     });
 }
 
 async function analyzeFile(filePath: string) {
-    if (!mcpProcess) return;
-    vscode.window.withProgress({
-        location: vscode.ProgressLocation.Window,
-        title: "CHRONOS: Analyzing...",
-    }, async () => {
-        await sendMcpRequest('tools/call', {
-            name: 'chronos_analyze_file',
-            arguments: { file_path: filePath }
-        });
-        vscode.window.setStatusBarMessage('$(check) CHRONOS: Analyzed', 3000);
-    });
+    if (!mcpProcess) {
+        return;
+    }
+    await vscode.window.withProgress(
+        {
+            location: vscode.ProgressLocation.Window,
+            title: 'CHRONOS: Analyzing...',
+        },
+        async () => {
+            try {
+                await sendMcpRequest('tools/call', {
+                    name: 'chronos_analyze_file',
+                    arguments: { file_path: filePath },
+                });
+                vscode.window.setStatusBarMessage('$(check) CHRONOS: Analyzed', 3000);
+            } catch (e) {
+                const message = e instanceof Error ? e.message : String(e);
+                outputChannel?.appendLine(`Analyze failed for ${filePath}: ${message}`);
+                vscode.window.showErrorMessage(`CHRONOS analyze failed: ${message}`);
+            }
+        }
+    );
 }
 
 async function showHotspots() {
-    if (!mcpProcess) return;
-    const result = await sendMcpRequest('tools/call', {
-        name: 'chronos_query_hotspots',
-        arguments: { top_n: 10 }
-    });
-    
-    const panel = vscode.window.createWebviewPanel(
-        'chronosHotspots', 'CHRONOS: Hotspots', vscode.ViewColumn.Beside, {}
-    );
-    panel.webview.html = `<pre style="padding: 20px;">${result?.content?.[0]?.text || 'No data'}</pre>`;
+    if (!mcpProcess) {
+        return;
+    }
+    try {
+        const result = await sendMcpRequest('tools/call', {
+            name: 'chronos_query_hotspots',
+            arguments: { top_n: 10 },
+        });
+        const bodyText = typeof result?.content?.[0]?.text === 'string' ? result.content[0].text : 'No data';
+        const panel = vscode.window.createWebviewPanel(
+            'chronosHotspots',
+            'CHRONOS: Hotspots',
+            vscode.ViewColumn.Beside,
+            { enableScripts: false }
+        );
+        panel.webview.html = renderPanelHtml('CHRONOS: Hotspots', bodyText);
+    } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        vscode.window.showErrorMessage(`CHRONOS hotspots failed: ${message}`);
+    }
 }
 
 async function showBlastRadius(symbol: string) {
-    if (!mcpProcess) return;
-    const result = await sendMcpRequest('tools/call', {
-        name: 'chronos_blast_radius',
-        arguments: { symbol_name: symbol }
-    });
-    
-    const panel = vscode.window.createWebviewPanel(
-        'chronosBlastRadius', `CHRONOS: ${symbol}`, vscode.ViewColumn.Beside,
-        { enableScripts: true }
-    );
-    // Try to render markdown gracefully if it's text
-    panel.webview.html = `<div style="padding: 20px; font-family: sans-serif;">
-        <h2>Blast Radius: ${symbol}</h2>
-        <pre>${result?.content?.[0]?.text || 'Analysis failed'}</pre>
-    </div>`;
+    if (!mcpProcess) {
+        return;
+    }
+    try {
+        const result = await sendMcpRequest('tools/call', {
+            name: 'chronos_blast_radius',
+            arguments: { symbol_name: symbol },
+        });
+        const bodyText = typeof result?.content?.[0]?.text === 'string' ? result.content[0].text : 'Analysis failed';
+        const panel = vscode.window.createWebviewPanel(
+            'chronosBlastRadius',
+            `CHRONOS: ${symbol}`,
+            vscode.ViewColumn.Beside,
+            { enableScripts: false }
+        );
+        panel.webview.html = renderPanelHtml(`Blast Radius: ${symbol}`, bodyText);
+    } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        vscode.window.showErrorMessage(`CHRONOS blast radius failed: ${message}`);
+    }
 }
 
-async function downloadBinary(context: vscode.ExtensionContext): Promise<string | undefined> {
-    const ext = process.platform === 'win32' ? '.exe' : '';
+async function downloadBinary(context: vscode.ExtensionContext, extVersion: string): Promise<string | undefined> {
     const destDir = context.globalStorageUri.fsPath;
-    if (!fs.existsSync(destDir)) {
-        fs.mkdirSync(destDir, { recursive: true });
-    }
-    
-    const destFile = path.join(destDir, `chronos-mcp${ext}`);
-    
-    return await vscode.window.withProgress({
-        location: vscode.ProgressLocation.Notification,
-        title: "Downloading CHRONOS MCP binary...",
-        cancellable: false
-    }, async (progress) => {
-        // In a real scenario, this would hit GitHub API to find latest release assets.
-        // For this demo, we'll guide them to the actual built binary in target/release if it exists,
-        // or just mock it since we can't easily download from a local repo.
-        
-        vscode.window.showInformationMessage("In production, this downloads from GitHub Releases via CI/CD. Please point to the local target/release binary for now.");
-        vscode.commands.executeCommand('workbench.action.openSettings', 'chronos.mcpBinaryPath');
-        return undefined;
-    });
+    return await vscode.window.withProgress(
+        {
+            location: vscode.ProgressLocation.Notification,
+            title: `Downloading CHRONOS MCP v${extVersion}...`,
+            cancellable: false,
+        },
+        async (progress) => {
+            try {
+                const binaryPath = await downloadAndVerifyBinary({
+                    version: extVersion,
+                    destDir,
+                    onProgress: (message) => progress.report({ message }),
+                });
+                vscode.window.showInformationMessage(`CHRONOS MCP v${extVersion} downloaded and SHA-256 verified.`);
+                return binaryPath;
+            } catch (e) {
+                const message = e instanceof Error ? e.message : String(e);
+                outputChannel?.appendLine(`Binary download failed: ${message}`);
+                vscode.window.showErrorMessage(`CHRONOS download failed: ${message}`);
+                return undefined;
+            }
+        }
+    );
 }
 
 export function deactivate() {
+    rejectAllPending('CHRONOS extension deactivated');
     mcpProcess?.kill();
+    mcpProcess = null;
 }

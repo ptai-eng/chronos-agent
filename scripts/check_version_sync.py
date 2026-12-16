@@ -1,4 +1,4 @@
-"""Verify release version parity across Cargo.toml, npm package.json, server.json, and Dockerfile."""
+"""Verify release version parity across Cargo.toml, npm package.json, chronos-vscode, server.json, and Dockerfile."""
 
 from __future__ import annotations
 
@@ -21,6 +21,9 @@ def main() -> int:
     pkg = json.loads(
         (ROOT / "npm" / "chronos-mcp" / "package.json").read_text(encoding="utf-8")
     )
+    vscode_pkg = json.loads(
+        (ROOT / "chronos-vscode" / "package.json").read_text(encoding="utf-8")
+    )
     srv = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
 
@@ -28,6 +31,10 @@ def main() -> int:
     if pkg.get("version") != cargo_ver:
         errors.append(
             f"npm/chronos-mcp/package.json version={pkg.get('version')} != Cargo.toml {cargo_ver}"
+        )
+    if vscode_pkg.get("version") != cargo_ver:
+        errors.append(
+            f"chronos-vscode/package.json version={vscode_pkg.get('version')} != Cargo.toml {cargo_ver}"
         )
     if srv.get("version") != cargo_ver:
         errors.append(
@@ -52,7 +59,7 @@ def main() -> int:
         return 1
 
     print(
-        f"version_sync_ok: Cargo.toml == package.json == server.json == Dockerfile ({cargo_ver})"
+        f"version_sync_ok: Cargo.toml == npm/package.json == chronos-vscode/package.json == server.json == Dockerfile ({cargo_ver})"
     )
     return 0
 

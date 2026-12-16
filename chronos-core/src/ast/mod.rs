@@ -23,6 +23,7 @@ pub mod heuristics;
 pub mod polyglot_parser;
 pub mod py_parser;
 pub mod refactor;
+pub mod route_guard;
 pub mod rs_parser;
 pub mod symbol_editor;
 pub mod ts_parser;

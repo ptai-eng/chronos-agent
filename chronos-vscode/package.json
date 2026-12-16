@@ -2,7 +2,7 @@
   "name": "chronos-agent",
   "displayName": "CHRONOS Agent",
   "description": "5D Living Code Intelligence Harness — Real-time blast-radius, 1-call chronos_explore, 4-angle audit, multi-agent synthesizer + mutation score",
-  "version": "1.8.0",
+  "version": "1.8.2",
   "publisher": "ptai-eng",
   "engines": {
     "vscode": "^1.90.0"
@@ -32,7 +32,9 @@
   "license": "MIT",
   "activationEvents": [
     "onLanguage:typescript",
+    "onLanguage:typescriptreact",
     "onLanguage:javascript",
+    "onLanguage:javascriptreact",
     "onLanguage:python",
     "onLanguage:rust",
     "onLanguage:go",
@@ -69,16 +71,13 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test \"out/test/*.test.js\""
   },
   "type": "commonjs",
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.90.0",
-    "typescript": "^5.4.0",
-    "vscode-languageclient": "^10.1.0"
-  },
-  "dependencies": {
-    "axios": "^1.19.0"
+    "typescript": "^5.4.0"
   }
 }

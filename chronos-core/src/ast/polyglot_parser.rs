@@ -233,7 +233,12 @@ impl GoParser {
         let file_str = file_path.to_string_lossy().to_string();
 
         self.walk_go(tree.root_node(), bytes, &mut module, file_path, &file_str, None);
-        extract_routes_and_http_calls_from_source(file_path, source, &mut module);
+        let excluded = crate::ast::route_guard::excluded_line_ranges(
+            tree.root_node(),
+            bytes,
+            crate::ast::route_guard::SourceLang::Go,
+        );
+        extract_routes_and_http_calls_from_source(file_path, source, &excluded, &mut module);
         Ok(module)
     }
 
@@ -378,7 +383,12 @@ impl CppParser {
         let file_str = file_path.to_string_lossy().to_string();
 
         self.walk_cpp(tree.root_node(), bytes, &mut module, file_path, &file_str, None);
-        extract_routes_and_http_calls_from_source(file_path, source, &mut module);
+        let excluded = crate::ast::route_guard::excluded_line_ranges(
+            tree.root_node(),
+            bytes,
+            crate::ast::route_guard::SourceLang::Cpp,
+        );
+        extract_routes_and_http_calls_from_source(file_path, source, &excluded, &mut module);
         Ok(module)
     }
 
@@ -557,7 +567,12 @@ impl JavaParser {
         let file_str = file_path.to_string_lossy().to_string();
 
         self.walk_java(tree.root_node(), bytes, &mut module, file_path, &file_str, None);
-        extract_routes_and_http_calls_from_source(file_path, source, &mut module);
+        let excluded = crate::ast::route_guard::excluded_line_ranges(
+            tree.root_node(),
+            bytes,
+            crate::ast::route_guard::SourceLang::Java,
+        );
+        extract_routes_and_http_calls_from_source(file_path, source, &excluded, &mut module);
         Ok(module)
     }
 
@@ -720,89 +735,96 @@ fn count_sloc(source: &str) -> usize {
 pub fn extract_routes_and_http_calls_from_source(
     file_path: &Path,
     source: &str,
+    excluded: &[std::ops::RangeInclusive<usize>],
     module: &mut ParsedModule,
 ) {
     let file_str = file_path.to_string_lossy().to_string();
+    let is_test_file = crate::ast::route_guard::is_test_path(file_path);
 
     for (idx, raw_line) in source.lines().enumerate() {
         let line_num = idx + 1;
+        if crate::ast::route_guard::is_line_excluded(line_num, excluded) {
+            continue;
+        }
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with("//") || line.starts_with('#') && !line.starts_with("#[") {
             continue;
         }
 
-        // A. Backend Decorator / Attribute Route Definitions
-        let is_route_decorator = line.starts_with("@app.")
-            || line.starts_with("@router.")
-            || line.starts_with("@bp.")
-            || line.starts_with("@blueprint.")
-            || line.starts_with("#[get(")
-            || line.starts_with("#[post(")
-            || line.starts_with("#[put(")
-            || line.starts_with("#[delete(")
-            || line.starts_with("#[patch(")
-            || line.starts_with("@GetMapping")
-            || line.starts_with("@PostMapping")
-            || line.starts_with("@PutMapping")
-            || line.starts_with("@DeleteMapping")
-            || line.starts_with("@RequestMapping");
+        if !is_test_file {
+            // A. Backend Decorator / Attribute Route Definitions
+            let is_route_decorator = line.starts_with("@app.")
+                || line.starts_with("@router.")
+                || line.starts_with("@bp.")
+                || line.starts_with("@blueprint.")
+                || line.starts_with("#[get(")
+                || line.starts_with("#[post(")
+                || line.starts_with("#[put(")
+                || line.starts_with("#[delete(")
+                || line.starts_with("#[patch(")
+                || line.starts_with("@GetMapping")
+                || line.starts_with("@PostMapping")
+                || line.starts_with("@PutMapping")
+                || line.starts_with("@DeleteMapping")
+                || line.starts_with("@RequestMapping");
 
-        if is_route_decorator {
-            if let Some(route_path) = extract_first_route_literal(line) {
-                for func in &mut module.functions {
-                    if func.location.start_line >= line_num.saturating_sub(1)
-                        && func.location.start_line <= line_num + 5
-                    {
-                        func.contract_signature = Some(format!("ROUTE::{route_path}"));
-                        break;
+            if is_route_decorator {
+                if let Some(route_path) = extract_first_route_literal(line) {
+                    for func in &mut module.functions {
+                        if func.location.start_line >= line_num.saturating_sub(1)
+                            && func.location.start_line <= line_num + 5
+                        {
+                            func.contract_signature = Some(format!("ROUTE::{route_path}"));
+                            break;
+                        }
                     }
                 }
+                continue;
             }
-            continue;
-        }
 
-        // B. Backend Router Call Registrations (Express, Axum, Gin, Go net/http)
-        let is_route_registration = line.contains(".route(")
-            || line.contains("HandleFunc(")
-            || line.contains("app.get(")
-            || line.contains("app.post(")
-            || line.contains("app.put(")
-            || line.contains("app.delete(")
-            || line.contains("router.get(")
-            || line.contains("router.post(")
-            || line.contains(".GET(")
-            || line.contains(".POST(");
+            // B. Backend Router Call Registrations (Express, Axum, Gin, Go net/http)
+            let is_route_registration = line.contains(".route(")
+                || line.contains("HandleFunc(")
+                || line.contains("app.get(")
+                || line.contains("app.post(")
+                || line.contains("app.put(")
+                || line.contains("app.delete(")
+                || line.contains("router.get(")
+                || line.contains("router.post(")
+                || line.contains(".GET(")
+                || line.contains(".POST(");
 
-        if is_route_registration {
-            if let Some(route_path) = extract_first_route_literal(line) {
-                let route_name = format!("ROUTE {route_path}");
-                let route_id = NodeId::new(&file_str, &route_name, &NodeKind::ApiRoute);
-                if !module.api_routes.iter().any(|r| r.id == route_id) {
-                    let mut rnode = ChronosNode::new(
-                        route_id,
-                        NodeKind::ApiRoute,
-                        &route_name,
-                        format!("{file_str}::{route_name}"),
-                        SourceLocation {
-                            file: file_path.to_path_buf(),
-                            start_line: line_num,
-                            start_col: 0,
-                            end_line: line_num,
-                            end_col: line.len(),
-                            ..SourceLocation::default()
-                        },
-                    );
-                    rnode.contract_signature = Some(format!("ROUTE::{route_path}"));
-                    module.api_routes.push(rnode);
-                }
-                for func in &mut module.functions {
-                    if line.contains(&func.name) {
-                        func.contract_signature = Some(format!("ROUTE::{route_path}"));
-                        module.call_refs.push(CallRef {
-                            caller_name: route_name.clone(),
-                            callee_name: func.name.clone(),
-                            call_site_line: line_num,
-                        });
+            if is_route_registration {
+                if let Some(route_path) = extract_first_route_literal(line) {
+                    let route_name = format!("ROUTE {route_path}");
+                    let route_id = NodeId::new(&file_str, &route_name, &NodeKind::ApiRoute);
+                    if !module.api_routes.iter().any(|r| r.id == route_id) {
+                        let mut rnode = ChronosNode::new(
+                            route_id,
+                            NodeKind::ApiRoute,
+                            &route_name,
+                            format!("{file_str}::{route_name}"),
+                            SourceLocation {
+                                file: file_path.to_path_buf(),
+                                start_line: line_num,
+                                start_col: 0,
+                                end_line: line_num,
+                                end_col: line.len(),
+                                ..SourceLocation::default()
+                            },
+                        );
+                        rnode.contract_signature = Some(format!("ROUTE::{route_path}"));
+                        module.api_routes.push(rnode);
+                    }
+                    for func in &mut module.functions {
+                        if line.contains(&func.name) {
+                            func.contract_signature = Some(format!("ROUTE::{route_path}"));
+                            module.call_refs.push(CallRef {
+                                caller_name: route_name.clone(),
+                                callee_name: func.name.clone(),
+                                call_site_line: line_num,
+                            });
+                        }
                     }
                 }
             }

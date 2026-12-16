@@ -1,6 +1,6 @@
 {
   "name": "@ptai-eng/chronos-mcp",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "mcpName": "io.github.ptai-eng/chronos-agent",
   "description": "Zero-build npx launcher for CHRONOS-AGENT (chronos-mcp & chronos CLI): fresh-parse AST symbol editing, edge-verified refactoring, 5D code graph & sandboxed Rhai scripting.",
   "license": "MIT",
@@ -13,6 +13,9 @@
   "bin": {
     "chronos-mcp": "bin/chronos-mcp.js",
     "chronos": "bin/chronos.js"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
   },
   "files": [
     "bin/",
