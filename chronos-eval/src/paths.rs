@@ -11,7 +11,7 @@ pub fn normalize_rel_path(workspace_root: &Path, path: &Path) -> String {
         let prefix = format!("{root_trimmed}/");
         if let Some(rest) = raw.strip_prefix(&prefix) {
             rest.to_string()
-        } else if cfg!(windows)
+        } else if (cfg!(windows) || (is_windows_drive_path(&prefix) && is_windows_drive_path(&raw)))
             && raw.len() >= prefix.len()
             && raw.is_char_boundary(prefix.len())
             && raw[..prefix.len()].eq_ignore_ascii_case(&prefix)
@@ -43,11 +43,16 @@ pub fn normalize_scip_rel_path(relative_path: &str) -> String {
 
 /// Extract the trailing identifier segment from a symbol name (`A::B::new` / `A.new` -> `new`).
 pub fn short_symbol_name(name: &str) -> String {
-    name.rsplit(|c| c == ':' || c == '.' || c == '/')
+    name.rsplit([':', '.', '/'])
         .next()
         .unwrap_or(name)
         .trim_matches('`')
         .to_string()
+}
+
+fn is_windows_drive_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'/'
 }
 
 fn strip_verbatim(s: &str) -> &str {
@@ -65,6 +70,13 @@ mod tests {
         let root = Path::new(r"\\?\C:\Project\CHRONOS-AGENT");
         let file = Path::new(r"c:\Project\CHRONOS-AGENT\chronos-core\src\lib.rs");
         assert_eq!(normalize_rel_path(root, file), "chronos-core/src/lib.rs");
+        assert_eq!(
+            normalize_rel_path(
+                Path::new("/home/runner/work/chronos-agent"),
+                Path::new("/home/runner/work/chronos-agent/chronos-core/src/lib.rs"),
+            ),
+            "chronos-core/src/lib.rs"
+        );
         assert_eq!(
             normalize_scip_rel_path(r".\chronos-core\src\lib.rs"),
             "chronos-core/src/lib.rs"
