@@ -243,6 +243,7 @@ cargo test --workspace -j 4
 - **Transactional Integrity & Read-Only Cypher:** Disk writes use `AtomicFileWriter` (BOM/CRLF preservation + multi-file rollback), OpenCypher queries pass `validate_readonly_cypher`, and extracted snippets carry `_meta.provenance.untrusted_content`.
 - **Opt-In Profiling & Sandbox Testing:** Linux eBPF tracepoints, Chrome DevTools WebSocket attachment, and isolated test subprocesses only run when explicitly invoked via profiling or mutation commands. Full threat model details live in [`SECURITY.md`](./SECURITY.md).
 
+
 ---
 
 ## License
