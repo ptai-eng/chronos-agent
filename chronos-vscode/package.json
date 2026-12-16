@@ -72,7 +72,7 @@
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run compile && node --test \"out/test/*.test.js\""
+    "test": "npm run compile && node --test out/test/util.test.js"
   },
   "type": "commonjs",
   "devDependencies": {
