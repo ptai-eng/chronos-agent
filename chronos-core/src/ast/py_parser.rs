@@ -492,6 +492,14 @@ fn extract_py_receiver(node: Node, src: &[u8]) -> Option<String> {
             let attr = node.child_by_field_name("attribute")?.utf8_text(src).ok()?.trim();
             Some(format!("{base}.{attr}"))
         }
+        "call" => {
+            let func = node.child_by_field_name("function")?;
+            let base = extract_py_receiver(func, src)?;
+            Some(format!("{base}()"))
+        }
+        "parenthesized_expression" | "await" => node
+            .named_child(0)
+            .and_then(|inner| extract_py_receiver(inner, src)),
         _ => None,
     }
 }

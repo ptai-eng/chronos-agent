@@ -129,8 +129,8 @@ pub async fn handle_query_hotspots(state: SharedState, params: Option<Value>) ->
         output.push_str("\n> 💡 **Tip:** Telemetry is empty — run Node.js with `node --inspect-brk` to populate runtime data.\n");
     }
     output.push_str(&format!(
-        "\n_Provenance: `_meta.provenance.untrusted_content = true` | Edges: {} (resolved: {}, unresolved: {})_\n",
-        report.total_edges, report.resolved_calls, report.unresolved_calls
+        "\n_Provenance: `_meta.provenance.untrusted_content = true` | Edges: {} (resolved: {}, external: {}, unresolved: {})_\n",
+        report.total_edges, report.resolved_calls, report.external_calls, report.unresolved_calls
     ));
 
     CallToolResult::text(output)

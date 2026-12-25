@@ -644,12 +644,28 @@ fn extract_call(node: Node, ctx: &mut RsWalkCtx<'_>, current_fn: Option<(&str, &
 fn extract_rust_receiver(node: Node, src: &[u8]) -> Option<String> {
     match node.kind() {
         "identifier" | "self" => node.utf8_text(src).ok().map(|s| s.trim().to_string()),
+        "scoped_identifier" => node
+            .utf8_text(src)
+            .ok()
+            .map(normalize_rust_scoped_path)
+            .filter(|s| !s.is_empty()),
         "field_expression" => {
             let base = extract_rust_receiver(node.child_by_field_name("value")?, src)?;
             let field = node.child_by_field_name("field")?.utf8_text(src).ok()?.trim();
             Some(format!("{base}.{field}"))
         }
-        "reference_expression" | "parenthesized_expression" => node
+        "call_expression" => {
+            let mut func = node.child_by_field_name("function")?;
+            while func.kind() == "generic_function" {
+                func = func.child_by_field_name("function")?;
+            }
+            let base = extract_rust_receiver(func, src)?;
+            Some(format!("{base}()"))
+        }
+        "reference_expression"
+        | "parenthesized_expression"
+        | "try_expression"
+        | "await_expression" => node
             .named_child(0)
             .and_then(|inner| extract_rust_receiver(inner, src)),
         _ => None,

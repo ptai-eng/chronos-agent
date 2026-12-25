@@ -144,6 +144,7 @@ pub async fn handle_explore(state: SharedState, params: Option<Value>) -> CallTo
             "total_nodes": status.total_nodes,
             "total_edges": status.total_edges,
             "resolved_calls": cov.resolved_calls,
+            "external_calls": cov.external_calls,
             "unresolved_calls": cov.unresolved_calls,
             "telemetry_hydrated": cov.telemetry_hydrated
         },

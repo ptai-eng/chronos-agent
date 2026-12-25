@@ -191,3 +191,265 @@ fn test_add_edge_merges_multi_site_lines_and_max_loop_depth() {
     assert_eq!(edge.call_loop_depth, 3);
     assert!(edge.coverage_traced);
 }
+
+#[test]
+fn test_resolver_disambiguates_alpha_beta_new_and_classifies_stdlib_external() {
+    use crate::ast::LanguageDispatcher;
+    use crate::blast_radius::impact_matrix::CoverageReport;
+
+    let src = r#"
+use std::collections::HashMap;
+
+pub struct Alpha;
+impl Alpha {
+    pub fn new() -> Self { Alpha }
+    pub fn lines(&self) -> usize { 1 }
+    pub fn ok(&self) -> bool { true }
+    pub fn as_str(&self) -> &str { "a" }
+    pub fn len(&self) -> usize { 1 }
+}
+
+pub struct Beta;
+impl Beta {
+    pub fn new() -> Self { Beta }
+}
+
+pub fn driver(s: String, r: Result<i32, ()>, v: Vec<i32>) {
+    let _a = Alpha::new();
+    let _b = Beta::new();
+    let _m: HashMap<String, i32> = HashMap::new();
+    let _l = s.lines();
+    let _o = r.ok();
+    let _st = s.as_str();
+    let _n = v.len();
+}
+"#;
+
+    let mut dispatcher = LanguageDispatcher::new().unwrap();
+    let parsed = dispatcher
+        .parse_source(Path::new("src/demo.rs"), src)
+        .unwrap();
+
+    let mut graph = ChronosGraph::new();
+    graph.ingest_parsed_module(&parsed);
+
+    let driver_node = graph
+        .all_nodes()
+        .into_iter()
+        .find(|n| n.name == "driver")
+        .unwrap();
+    let callees: Vec<String> = graph
+        .callees_of(&driver_node.id)
+        .into_iter()
+        .map(|n| n.qualified_name.clone())
+        .collect();
+
+    assert!(
+        callees.iter().any(|q| q.ends_with("Alpha::new")),
+        "Alpha::new must resolve to Alpha::new, got {:?}",
+        callees
+    );
+    assert!(
+        callees.iter().any(|q| q.ends_with("Beta::new")),
+        "Beta::new must resolve to Beta::new, got {:?}",
+        callees
+    );
+    for forbidden in ["Alpha::lines", "Alpha::ok", "Alpha::as_str", "Alpha::len"] {
+        assert!(
+            !callees.iter().any(|q| q.ends_with(forbidden)),
+            "Stdlib calls must NOT create false edge to {forbidden}, got {:?}",
+            callees
+        );
+    }
+    assert!(
+        graph.external_calls >= 5,
+        "Expected >= 5 external_calls (HashMap::new, lines, ok, as_str, len), got {}",
+        graph.external_calls
+    );
+    assert_eq!(
+        graph.unresolved_call_sites, 0,
+        "Stdlib calls must not inflate unresolved_call_sites"
+    );
+
+    let (cov, unknowns, _) = CoverageReport::from_graph(&graph);
+    assert!(cov.external_calls >= 5);
+    assert_eq!(cov.unresolved_calls, 0);
+    assert!(
+        unknowns.iter().any(|u| u.contains("external")),
+        "CoverageReport must disclose external_calls explicitly in residual_unknowns"
+    );
+}
+
+#[test]
+fn test_resolver_fluent_builder_chain_resolves_all_three_methods() {
+    use crate::ast::LanguageDispatcher;
+
+    let src = r#"
+pub struct Builder { x: i32 }
+impl Builder {
+    pub fn new() -> Self { Builder { x: 0 } }
+    pub fn with_x(mut self, x: i32) -> Self { self.x = x; self }
+    pub fn build(self) -> i32 { self.x }
+}
+
+pub struct OtherBuilder { x: i32 }
+impl OtherBuilder {
+    pub fn new() -> Self { OtherBuilder { x: 0 } }
+    pub fn with_x(mut self, x: i32) -> Self { self.x = x; self }
+    pub fn build(self) -> i32 { self.x }
+}
+
+pub fn run_chain() -> i32 {
+    Builder::new().with_x(1).build()
+}
+"#;
+
+    let mut dispatcher = LanguageDispatcher::new().unwrap();
+    let parsed = dispatcher
+        .parse_source(Path::new("src/builder.rs"), src)
+        .unwrap();
+
+    let mut graph = ChronosGraph::new();
+    graph.ingest_parsed_module(&parsed);
+
+    let run_node = graph
+        .all_nodes()
+        .into_iter()
+        .find(|n| n.name == "run_chain")
+        .unwrap();
+    let callees: Vec<String> = graph
+        .callees_of(&run_node.id)
+        .into_iter()
+        .map(|n| n.qualified_name.clone())
+        .collect();
+
+    for expected in ["Builder::new", "Builder::with_x", "Builder::build"] {
+        assert!(
+            callees.iter().any(|q| q.ends_with(expected)),
+            "Fluent chain must resolve {expected}, got {:?}",
+            callees
+        );
+    }
+    assert!(
+        !callees.iter().any(|q| q.contains("OtherBuilder")),
+        "Fluent chain must NOT misresolve to OtherBuilder, got {:?}",
+        callees
+    );
+}
+
+#[test]
+fn test_resolver_ambiguous_untyped_homonym_stays_unresolved() {
+    use crate::ast::LanguageDispatcher;
+
+    let src_a = "pub struct SvcA;\nimpl SvcA { pub fn dispatch_job(&self) {} }\n";
+    let src_b = "pub struct SvcB;\nimpl SvcB { pub fn dispatch_job(&self) {} }\n";
+    let src_c = "pub fn invoke_unknown<T>(x: T) { x.dispatch_job(); }\n";
+
+    let mut dispatcher = LanguageDispatcher::new().unwrap();
+    let pa = dispatcher.parse_source(Path::new("src/a.rs"), src_a).unwrap();
+    let pb = dispatcher.parse_source(Path::new("src/b.rs"), src_b).unwrap();
+    let pc = dispatcher.parse_source(Path::new("src/c.rs"), src_c).unwrap();
+
+    let mut graph = ChronosGraph::new();
+    graph.ingest_parsed_module_deferred(&pa);
+    graph.ingest_parsed_module_deferred(&pb);
+    graph.ingest_parsed_module_deferred(&pc);
+    graph.resolve_pending_calls_and_routes();
+
+    let caller = graph
+        .all_nodes()
+        .into_iter()
+        .find(|n| n.name == "invoke_unknown")
+        .unwrap();
+    assert!(
+        graph.callees_of(&caller.id).is_empty(),
+        "Ambiguous untyped homonym must produce 0 false edges"
+    );
+    assert!(
+        graph.unresolved_call_sites >= 1,
+        "Ambiguous untyped homonym must remain counted in unresolved_call_sites"
+    );
+}
+
+#[test]
+fn test_resolver_direct_self_recursion_creates_edge() {
+    use crate::ast::LanguageDispatcher;
+
+    let src = "pub fn fact(n: u64) -> u64 { if n <= 1 { 1 } else { n * fact(n - 1) } }\n";
+    let mut dispatcher = LanguageDispatcher::new().unwrap();
+    let parsed = dispatcher.parse_source(Path::new("src/math.rs"), src).unwrap();
+
+    let mut graph = ChronosGraph::new();
+    graph.ingest_parsed_module(&parsed);
+
+    let fact = graph
+        .all_nodes()
+        .into_iter()
+        .find(|n| n.name == "fact")
+        .unwrap();
+    assert!(fact.heuristics.is_recursive, "fact must be marked is_recursive");
+    assert!(
+        graph
+            .all_edges()
+            .iter()
+            .any(|(src_id, dst_id, e)| src_id == &fact.id
+                && dst_id == &fact.id
+                && e.kind == EdgeKind::Calls),
+        "Direct self-recursion fact -> fact must create a Calls edge"
+    );
+}
+
+#[test]
+fn test_deferred_batch_ingestion_is_order_independent() {
+    use crate::ast::LanguageDispatcher;
+
+    let src_a = r#"
+use crate::mod_b::{Beta, helper_b};
+pub fn helper_a() {
+    let _b = Beta::new();
+    helper_b();
+}
+"#;
+    let src_b = r#"
+use crate::mod_a::helper_a;
+pub struct Beta;
+impl Beta {
+    pub fn new() -> Self { Beta }
+}
+pub fn helper_b() {
+    helper_a();
+}
+"#;
+
+    let mut dispatcher = LanguageDispatcher::new().unwrap();
+    let pa = dispatcher.parse_source(Path::new("src/mod_a.rs"), src_a).unwrap();
+    let pb = dispatcher.parse_source(Path::new("src/mod_b.rs"), src_b).unwrap();
+
+    let mut g_ab = ChronosGraph::new();
+    g_ab.ingest_parsed_module_deferred(&pa);
+    g_ab.ingest_parsed_module_deferred(&pb);
+    g_ab.resolve_pending_calls_and_routes();
+
+    let mut g_ba = ChronosGraph::new();
+    g_ba.ingest_parsed_module_deferred(&pb);
+    g_ba.ingest_parsed_module_deferred(&pa);
+    g_ba.resolve_pending_calls_and_routes();
+
+    let snapshot = |g: &ChronosGraph| -> Vec<(String, String, String, Vec<usize>)> {
+        let mut out: Vec<_> = g
+            .all_edges()
+            .into_iter()
+            .map(|(s, d, e)| (s.0, d.0, format!("{:?}", e.kind), e.all_call_site_lines()))
+            .collect();
+        out.sort();
+        out
+    };
+
+    let edges_ab = snapshot(&g_ab);
+    let edges_ba = snapshot(&g_ba);
+    assert_eq!(edges_ab.len(), 3, "Expected helper_a->Beta::new, helper_a->helper_b, helper_b->helper_a");
+    assert_eq!(edges_ab, edges_ba, "Deferred batch ingestion must be order-independent");
+    assert_eq!(g_ab.resolved_call_sites, g_ba.resolved_call_sites);
+    assert_eq!(g_ab.external_calls, g_ba.external_calls);
+    assert_eq!(g_ab.unresolved_call_sites, g_ba.unresolved_call_sites);
+}

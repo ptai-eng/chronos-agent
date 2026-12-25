@@ -314,6 +314,7 @@ async fn run_lsp_session(
             "partial".to_string()
         },
         resolved_calls: references.len(),
+        external_calls: 0,
         unresolved_calls: 0,
         telemetry_hydrated: false,
     };

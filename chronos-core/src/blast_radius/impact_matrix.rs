@@ -77,6 +77,8 @@ pub struct CoverageReport {
     pub call_edges_available: bool,
     pub completeness: String, // "complete" | "partial" | "unknown"
     pub resolved_calls: usize,
+    #[serde(default)]
+    pub external_calls: usize,
     pub unresolved_calls: usize,
     pub telemetry_hydrated: bool,
 }
@@ -87,6 +89,7 @@ impl Default for CoverageReport {
             call_edges_available: false,
             completeness: "unknown".to_string(),
             resolved_calls: 0,
+            external_calls: 0,
             unresolved_calls: 0,
             telemetry_hydrated: false,
         }
@@ -116,9 +119,15 @@ impl CoverageReport {
             );
             uncertainty += 0.20;
         }
+        if status.external_calls > 0 {
+            unknowns.push(format!(
+                "{} stdlib/external library call site(s) classified outside workspace scope",
+                status.external_calls
+            ));
+        }
         if status.unresolved_calls > 0 {
             unknowns.push(format!(
-                "{} dynamic/external call site(s) could not be statically resolved",
+                "{} dynamic/ambiguous workspace call site(s) could not be statically resolved",
                 status.unresolved_calls
             ));
             uncertainty += 0.10;
@@ -135,6 +144,7 @@ impl CoverageReport {
                 call_edges_available,
                 completeness,
                 resolved_calls: status.resolved_calls,
+                external_calls: status.external_calls,
                 unresolved_calls: status.unresolved_calls,
                 telemetry_hydrated,
             },

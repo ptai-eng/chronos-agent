@@ -70,7 +70,7 @@ pub async fn handle_analyze_file(state: SharedState, params: Option<Value>) -> C
 
 **Graph state:**
   - Total nodes: {} (functions: {}, tests: {})
-  - Total edges: {} (resolved calls: {}, unresolved: {})
+  - Total edges: {} (resolved calls: {}, external: {}, unresolved: {})
   - New nodes inserted: {inserted}
   - New edges linked: {edges_added}
   - Hydrated: {}/{} nodes
@@ -92,6 +92,7 @@ Next steps:
         report.test_nodes,
         report.total_edges,
         report.resolved_calls,
+        report.external_calls,
         report.unresolved_calls,
         report.hydrated_nodes,
         report.total_nodes,

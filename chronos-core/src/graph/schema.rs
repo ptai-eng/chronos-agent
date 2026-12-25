@@ -11,6 +11,7 @@
 //! Each node carries an optional `TelemetrySnapshot` populated after runtime profiling.
 //! When cold (no telemetry yet), heuristics fill in static complexity scores.
 
+use crate::ast::ts_parser::{CallRef, ImportRef};
 use chrono::{DateTime, Utc};
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
@@ -348,6 +349,16 @@ impl ChronosEdge {
 }
 
 type PageRankCacheEntry = (usize, u64, HashMap<NodeId, f64>);
+type StructFieldEntry = (String, String, String);
+type LocalTypeEntry = (NodeId, String, String);
+
+/// Retained pending call reference awaiting cross-file resolution.
+#[derive(Debug, Clone)]
+pub(super) struct PendingCallRef {
+    pub caller_id: NodeId,
+    pub file_norm: String,
+    pub call_ref: CallRef,
+}
 
 /// The main CHRONOS 4D Knowledge Graph store.
 ///
@@ -364,11 +375,20 @@ pub struct ChronosGraph {
     pub last_hydrated: Option<DateTime<Utc>>,
     /// Number of call references successfully resolved to graph edges
     pub resolved_call_sites: usize,
-    /// Number of dynamic or external call sites that could not be statically resolved
+    /// Number of call sites classified as stdlib or external library calls (out of workspace scope)
+    pub external_calls: usize,
+    /// Number of dynamic or ambiguous workspace call sites that could not be statically resolved
     pub unresolved_call_sites: usize,
-    /// Pending cross-file / cross-boundary call references `(caller_id, callee_or_route, line)`
-    /// retained so parse order between files or frontend/backend never drops edges.
-    pub(super) pending_call_refs: Vec<(NodeId, String, usize)>,
+    /// Pending cross-file / cross-boundary call references retained so parse order never drops edges
+    pub(super) pending_call_refs: Vec<PendingCallRef>,
+    /// Per-file import statements indexed by normalized file path
+    pub(super) file_imports: HashMap<String, Vec<ImportRef>>,
+    /// Per-file struct/class field types `(OwnerType, field_name, FieldType)`
+    pub(super) file_struct_fields: HashMap<String, Vec<StructFieldEntry>>,
+    /// Per-file local variable and parameter types `(caller_id, var_name, TypeName)`
+    pub(super) file_local_types: HashMap<String, Vec<LocalTypeEntry>>,
+    /// Per-file syntax-level dynamic/unnamable call site counts from AST parsers
+    pub(super) parser_unresolved_by_file: HashMap<String, usize>,
     /// Memoized PageRank vector `(iterations, damping.to_bits(), ranks)` invalidated on graph mutations.
     pub(super) pagerank_cache: std::sync::RwLock<Option<PageRankCacheEntry>>,
 }
@@ -381,8 +401,13 @@ impl ChronosGraph {
             last_parsed: None,
             last_hydrated: None,
             resolved_call_sites: 0,
+            external_calls: 0,
             unresolved_call_sites: 0,
             pending_call_refs: Vec::new(),
+            file_imports: HashMap::new(),
+            file_struct_fields: HashMap::new(),
+            file_local_types: HashMap::new(),
+            parser_unresolved_by_file: HashMap::new(),
             pagerank_cache: std::sync::RwLock::new(None),
         }
     }
@@ -415,15 +440,23 @@ impl ChronosGraph {
         for idx in to_remove {
             self.graph.remove_node(idx);
         }
+        self.file_imports.remove(&target_norm);
+        self.file_struct_fields.remove(&target_norm);
+        self.file_local_types.remove(&target_norm);
+        self.parser_unresolved_by_file.remove(&target_norm);
         if count > 0 {
             self.node_index.clear();
             for idx in self.graph.node_indices() {
                 let id = self.graph[idx].id.clone();
                 self.node_index.insert(id, idx);
             }
-            self.pending_call_refs
-                .retain(|(caller_id, _, _)| self.node_index.contains_key(caller_id));
+            self.pending_call_refs.retain(|p| {
+                self.node_index.contains_key(&p.caller_id) && p.file_norm != target_norm
+            });
             self.invalidate_caches();
+        } else {
+            self.pending_call_refs
+                .retain(|p| p.file_norm != target_norm);
         }
         count
     }
@@ -583,6 +616,7 @@ impl ChronosGraph {
             total_nodes,
             total_edges: self.edge_count(),
             resolved_calls: self.resolved_call_sites,
+            external_calls: self.external_calls,
             unresolved_calls: self.unresolved_call_sites,
             hydrated_nodes,
             hot_paths,
@@ -607,6 +641,8 @@ pub struct GraphStatusReport {
     pub total_nodes: usize,
     pub total_edges: usize,
     pub resolved_calls: usize,
+    #[serde(default)]
+    pub external_calls: usize,
     pub unresolved_calls: usize,
     pub hydrated_nodes: usize,
     pub hot_paths: usize,
@@ -629,10 +665,10 @@ impl std::fmt::Display for GraphStatusReport {
              {hydration_status}\n\
              📁 Nodes: {} total ({} functions, {} tests)\n\
              🔥 Hot paths: {} | ⚠️  Bottlenecks: {}\n\
-             🕸️  Edges: {} total (resolved calls: {}, unresolved: {})",
+             🕸️  Edges: {} total (resolved calls: {}, external: {}, unresolved: {})",
             self.total_nodes, self.function_nodes, self.test_nodes,
             self.hot_paths, self.bottlenecks,
-            self.total_edges, self.resolved_calls, self.unresolved_calls
+            self.total_edges, self.resolved_calls, self.external_calls, self.unresolved_calls
         )
     }
 }

@@ -561,6 +561,19 @@ fn extract_ts_receiver(node: tree_sitter::Node, source: &[u8]) -> Option<String>
             let prefix = extract_ts_receiver(obj, source)?;
             Some(format!("{prefix}.{}", node_text(prop, source)))
         }
+        "call_expression" => {
+            let func = node.child_by_field_name("function")?;
+            let base = extract_ts_receiver(func, source)?;
+            Some(format!("{base}()"))
+        }
+        "new_expression" => {
+            let ctor = node.child_by_field_name("constructor")?;
+            let base = extract_ts_receiver(ctor, source)?;
+            Some(format!("{base}()"))
+        }
+        "parenthesized_expression" | "await_expression" => node
+            .named_child(0)
+            .and_then(|inner| extract_ts_receiver(inner, source)),
         _ => None,
     }
 }

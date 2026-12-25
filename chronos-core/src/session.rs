@@ -309,7 +309,7 @@ impl WorkspaceSession {
                         if force_explicit {
                             self.graph.remove_nodes_for_file(f);
                         }
-                        self.graph.ingest_parsed_module(&parsed);
+                        self.graph.ingest_parsed_module_deferred(&parsed);
                         files_reparsed += 1;
                         if let Ok(h) = compute_file_xxhash64(f) {
                             let clean_p = strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
@@ -327,7 +327,7 @@ impl WorkspaceSession {
                     if force_explicit {
                         self.graph.remove_nodes_for_file(f);
                     }
-                    self.graph.ingest_parsed_module(&parsed);
+                    self.graph.ingest_parsed_module_deferred(&parsed);
                     files_reparsed += 1;
                     if let Ok(h) = compute_file_xxhash64(f) {
                         let clean_p = strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
@@ -397,8 +397,8 @@ impl WorkspaceSession {
 
         // BUG-02 fix: always evict stale symbols before ingesting updated AST
         self.graph.remove_nodes_for_file(&abs_path);
-        let (nodes_inserted, edges_added) = self.graph.ingest_parsed_module(&parsed);
-        self.graph.resolve_pending_calls_and_routes();
+        let nodes_inserted = self.graph.ingest_parsed_module_deferred(&parsed);
+        let edges_added = self.graph.resolve_pending_calls_and_routes();
 
         let breaking_contract_event = self
             .contracts
