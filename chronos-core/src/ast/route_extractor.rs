@@ -4,7 +4,7 @@
 //! from `route_guard`) to extract backend route registrations/decorators and outbound
 //! client HTTP calls so `ChronosGraph` can stitch Frontend <-> Backend edges.
 
-use crate::ast::ts_parser::{CallRef, ParsedModule};
+use crate::ast::ts_parser::{CallKind, CallRef, ParsedModule};
 use crate::graph::schema::{ChronosNode, NodeId, NodeKind, SourceLocation};
 use std::ops::RangeInclusive;
 use std::path::Path;
@@ -62,7 +62,7 @@ pub fn extract_routes_and_http_calls_from_source(
                     let route_id = NodeId::new(&file_str, &route_name, &NodeKind::ApiRoute);
                     if !module.api_routes.iter().any(|r| r.id == route_id) {
                         let mut rnode = ChronosNode::new(
-                            route_id,
+                            route_id.clone(),
                             NodeKind::ApiRoute,
                             &route_name,
                             format!("{file_str}::{route_name}"),
@@ -83,8 +83,12 @@ pub fn extract_routes_and_http_calls_from_source(
                             func.contract_signature = Some(format!("ROUTE::{route_path}"));
                             module.call_refs.push(CallRef {
                                 caller_name: route_name.clone(),
+                                caller_id: Some(route_id.clone()),
                                 callee_name: func.name.clone(),
+                                qualifier: None,
+                                call_kind: CallKind::Route,
                                 call_site_line: line_num,
+                                enclosing_loop_depth: 0,
                             });
                         }
                     }
@@ -95,18 +99,25 @@ pub fn extract_routes_and_http_calls_from_source(
         // C. Client / Frontend Outbound HTTP Calls
         if is_http_client_call_line(line) {
             if let Some(url) = extract_first_route_literal(line) {
-                let caller = module
+                let matched_caller = module
                     .functions
                     .iter()
                     .chain(module.test_cases.iter())
                     .find(|f| f.location.start_line <= line_num && line_num <= f.location.end_line)
-                    .map(|f| f.name.clone())
-                    .unwrap_or_else(|| "<module>".to_string());
+                    .map(|f| (f.name.clone(), f.id.clone()));
+                let (caller_name, caller_id) = match matched_caller {
+                    Some((name, id)) => (name, Some(id)),
+                    None => ("<module>".to_string(), None),
+                };
 
                 module.call_refs.push(CallRef {
-                    caller_name: caller,
+                    caller_name,
+                    caller_id,
                     callee_name: format!("ROUTE::{url}"),
+                    qualifier: None,
+                    call_kind: CallKind::Route,
                     call_site_line: line_num,
+                    enclosing_loop_depth: 0,
                 });
             }
         }

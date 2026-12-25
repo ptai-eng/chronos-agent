@@ -131,3 +131,63 @@ fn test_status_report() {
     let display = report.to_string();
     assert!(display.contains("Cold"));
 }
+
+#[test]
+fn test_add_edge_merges_multi_site_lines_and_max_loop_depth() {
+    let mut graph = ChronosGraph::new();
+    let caller = make_function_node("src/a.rs", "driver");
+    let callee = make_function_node("src/b.rs", "worker");
+    let caller_id = caller.id.clone();
+    let callee_id = callee.id.clone();
+    graph.add_node(caller);
+    graph.add_node(callee);
+
+    graph
+        .add_edge(
+            &caller_id,
+            &callee_id,
+            ChronosEdge {
+                kind: EdgeKind::Calls,
+                call_site_line: Some(42),
+                call_site_lines: vec![42],
+                call_loop_depth: 1,
+                coverage_traced: false,
+            },
+        )
+        .unwrap();
+    graph
+        .add_edge(
+            &caller_id,
+            &callee_id,
+            ChronosEdge {
+                kind: EdgeKind::Calls,
+                call_site_line: Some(15),
+                call_site_lines: vec![],
+                call_loop_depth: 3,
+                coverage_traced: true,
+            },
+        )
+        .unwrap();
+    graph
+        .add_edge(
+            &caller_id,
+            &callee_id,
+            ChronosEdge {
+                kind: EdgeKind::Calls,
+                call_site_line: Some(42),
+                call_site_lines: vec![42, 99],
+                call_loop_depth: 2,
+                coverage_traced: false,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(graph.edge_count(), 1);
+    let edges = graph.all_edges();
+    assert_eq!(edges.len(), 1);
+    let edge = &edges[0].2;
+    assert_eq!(edge.call_site_line, Some(15));
+    assert_eq!(edge.all_call_site_lines(), vec![15, 42, 99]);
+    assert_eq!(edge.call_loop_depth, 3);
+    assert!(edge.coverage_traced);
+}

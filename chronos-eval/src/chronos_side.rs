@@ -50,9 +50,10 @@ pub fn extract_chronos_calls(workspace_root: &Path, max_files: usize) -> Result<
         if edge.kind != EdgeKind::Calls {
             continue;
         }
-        let Some(call_line) = edge.call_site_line else {
+        let call_lines = edge.all_call_site_lines();
+        if call_lines.is_empty() {
             continue;
-        };
+        }
         let Some(src) = graph.get_node(&src_id) else {
             continue;
         };
@@ -67,17 +68,20 @@ pub fn extract_chronos_calls(workspace_root: &Path, max_files: usize) -> Result<
         let callee_file = normalize_rel_path(root, &dst.location.file);
         let start_line = dst.location.start_line;
         let end_line = dst.location.end_line.max(start_line);
+        let callee_short_name = short_symbol_name(&dst.name);
 
-        calls.push(ChronosCall {
-            file: caller_file,
-            line: call_line,
-            caller_name: src.name.clone(),
-            callee_name: dst.name.clone(),
-            callee_short_name: short_symbol_name(&dst.name),
-            callee_file,
-            callee_start_line: start_line,
-            callee_end_line: end_line,
-        });
+        for call_line in call_lines {
+            calls.push(ChronosCall {
+                file: caller_file.clone(),
+                line: call_line,
+                caller_name: src.name.clone(),
+                callee_name: dst.name.clone(),
+                callee_short_name: callee_short_name.clone(),
+                callee_file: callee_file.clone(),
+                callee_start_line: start_line,
+                callee_end_line: end_line,
+            });
+        }
     }
 
     Ok(ChronosSideReport {

@@ -310,17 +310,44 @@ impl ChronosNode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChronosEdge {
     pub kind: EdgeKind,
-    /// Optional: the specific call site line number (for CALLS edges)
+    /// Optional: the first call site line number (for CALLS edges)
     pub call_site_line: Option<usize>,
+    /// All distinct 1-based call site lines for multi-site CALLS edges (sorted, deduplicated)
+    #[serde(default)]
+    pub call_site_lines: Vec<usize>,
+    /// Maximum enclosing loop depth across all call sites on this edge
+    #[serde(default)]
+    pub call_loop_depth: u32,
     /// For test edges: the coverage path discovered during test tracing
     pub coverage_traced: bool,
 }
 
 impl ChronosEdge {
     pub fn new(kind: EdgeKind) -> Self {
-        Self { kind, call_site_line: None, coverage_traced: false }
+        Self {
+            kind,
+            call_site_line: None,
+            call_site_lines: Vec::new(),
+            call_loop_depth: 0,
+            coverage_traced: false,
+        }
+    }
+
+    /// Return all distinct 1-based call site lines recorded on this edge in sorted order.
+    pub fn all_call_site_lines(&self) -> Vec<usize> {
+        let mut lines = self.call_site_lines.clone();
+        if let Some(line) = self.call_site_line {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines.sort_unstable();
+        lines.dedup();
+        lines
     }
 }
+
+type PageRankCacheEntry = (usize, u64, HashMap<NodeId, f64>);
 
 /// The main CHRONOS 4D Knowledge Graph store.
 ///
@@ -343,7 +370,7 @@ pub struct ChronosGraph {
     /// retained so parse order between files or frontend/backend never drops edges.
     pub(super) pending_call_refs: Vec<(NodeId, String, usize)>,
     /// Memoized PageRank vector `(iterations, damping.to_bits(), ranks)` invalidated on graph mutations.
-    pub(super) pagerank_cache: std::sync::RwLock<Option<(usize, u64, HashMap<NodeId, f64>)>>,
+    pub(super) pagerank_cache: std::sync::RwLock<Option<PageRankCacheEntry>>,
 }
 
 impl ChronosGraph {
@@ -384,7 +411,7 @@ impl ChronosGraph {
             })
             .collect();
         let count = to_remove.len();
-        to_remove.sort_by(|a, b| b.index().cmp(&a.index()));
+        to_remove.sort_by_key(|b| std::cmp::Reverse(b.index()));
         for idx in to_remove {
             self.graph.remove_node(idx);
         }
@@ -417,8 +444,10 @@ impl ChronosGraph {
     }
 
     /// Add a directed edge between two nodes identified by their NodeIds.
+    /// On duplicate `(from, to, kind)` edges, merges sorted/deduplicated `call_site_lines`
+    /// (keeping `call_site_line` as the earliest line) and retains max `call_loop_depth`.
     /// Returns Ok(()) if both nodes exist, Err if either is missing.
-    pub fn add_edge(&mut self, from: &NodeId, to: &NodeId, edge: ChronosEdge) -> anyhow::Result<()> {
+    pub fn add_edge(&mut self, from: &NodeId, to: &NodeId, mut edge: ChronosEdge) -> anyhow::Result<()> {
         let from_idx = self.node_index.get(from)
             .copied()
             .ok_or_else(|| anyhow::anyhow!("Source node not found: {from}"))?;
@@ -426,9 +455,28 @@ impl ChronosGraph {
             .copied()
             .ok_or_else(|| anyhow::anyhow!("Target node not found: {to}"))?;
 
-        // PREVENT MEMORY LEAK: Check for existing edge of same kind before adding
-        let mut edges = self.graph.edges_directed(from_idx, petgraph::Direction::Outgoing);
-        if !edges.any(|e| e.target() == to_idx && e.weight().kind == edge.kind) {
+        let incoming_lines = edge.all_call_site_lines();
+        edge.call_site_line = incoming_lines.first().copied();
+        edge.call_site_lines = incoming_lines;
+
+        let existing_edge_id = self
+            .graph
+            .edges_directed(from_idx, petgraph::Direction::Outgoing)
+            .find(|e| e.target() == to_idx && e.weight().kind == edge.kind)
+            .map(|e| e.id());
+
+        if let Some(edge_id) = existing_edge_id {
+            let existing = &mut self.graph[edge_id];
+            let mut merged = existing.all_call_site_lines();
+            merged.extend_from_slice(&edge.call_site_lines);
+            merged.sort_unstable();
+            merged.dedup();
+            existing.call_site_line = merged.first().copied();
+            existing.call_site_lines = merged;
+            existing.call_loop_depth = existing.call_loop_depth.max(edge.call_loop_depth);
+            existing.coverage_traced |= edge.coverage_traced;
+            self.invalidate_caches();
+        } else {
             self.graph.add_edge(from_idx, to_idx, edge);
             self.invalidate_caches();
         }
@@ -478,14 +526,14 @@ impl ChronosGraph {
     /// Get all hot-path nodes (requires hydration).
     pub fn hot_path_nodes(&self) -> Vec<&ChronosNode> {
         self.graph.node_weights()
-            .filter(|n| n.telemetry.as_ref().map_or(false, |t| t.is_hot_path))
+            .filter(|n| n.telemetry.as_ref().is_some_and(|t| t.is_hot_path))
             .collect()
     }
 
     /// Get all bottleneck nodes.
     pub fn bottleneck_nodes(&self) -> Vec<&ChronosNode> {
         self.graph.node_weights()
-            .filter(|n| n.telemetry.as_ref().map_or(false, |t| t.is_bottleneck))
+            .filter(|n| n.telemetry.as_ref().is_some_and(|t| t.is_bottleneck))
             .collect()
     }
 

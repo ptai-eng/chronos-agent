@@ -35,7 +35,12 @@ impl ChronosGraph {
         }
 
         for call_ref in &parsed.call_refs {
-            if let Some(caller_id) = module_caller_map.get(&call_ref.caller_name).cloned() {
+            let caller_id = call_ref
+                .caller_id
+                .clone()
+                .filter(|id| self.node_index.contains_key(id))
+                .or_else(|| module_caller_map.get(&call_ref.caller_name).cloned());
+            if let Some(caller_id) = caller_id {
                 self.pending_call_refs.push((
                     caller_id,
                     call_ref.callee_name.clone(),
@@ -67,7 +72,7 @@ impl ChronosGraph {
                 if !node.qualified_name.is_empty() {
                     name_to_id.insert(node.qualified_name.clone(), node.id.clone());
                 }
-                if let Some(short) = node.name.rsplit(|c| c == '.' || c == ':').next() {
+                if let Some(short) = node.name.rsplit(['.', ':']).next() {
                     if !short.is_empty() {
                         name_to_id
                             .entry(short.to_string())
@@ -105,6 +110,8 @@ impl ChronosGraph {
                                 let edge = ChronosEdge {
                                     kind: EdgeKind::Calls,
                                     call_site_line: Some(call_site_line),
+                                    call_site_lines: vec![call_site_line],
+                                    call_loop_depth: 0,
                                     coverage_traced: test_ids.contains(&caller),
                                 };
                                 if self.add_edge(&caller, target_id, edge).is_ok() {
@@ -131,6 +138,8 @@ impl ChronosGraph {
                     let call_edge = ChronosEdge {
                         kind: EdgeKind::Calls,
                         call_site_line: Some(call_site_line),
+                        call_site_lines: vec![call_site_line],
+                        call_loop_depth: 0,
                         coverage_traced: test_ids.contains(&caller),
                     };
                     if self.add_edge(&caller, &callee, call_edge).is_ok() {
@@ -144,6 +153,8 @@ impl ChronosGraph {
                             ChronosEdge {
                                 kind: EdgeKind::Tests,
                                 call_site_line: Some(call_site_line),
+                                call_site_lines: vec![call_site_line],
+                                call_loop_depth: 0,
                                 coverage_traced: true,
                             },
                         );
@@ -231,7 +242,7 @@ impl ChronosGraph {
 /// - `"http://localhost:8000/api/orders/42"` -> `Some("/api/orders/{*}")`
 /// - `"/api/orders/{order_id}"` -> `Some("/api/orders/{*}")`
 pub fn normalize_http_route(raw: &str) -> Option<String> {
-    let mut s = raw.trim().trim_matches(|c| c == '"' || c == '\'' || c == '`');
+    let mut s = raw.trim().trim_matches(['"', '\'', '`']);
     if let Some(rest) = s.strip_prefix("ROUTE::") {
         s = rest.trim();
     }
@@ -245,11 +256,8 @@ pub fn normalize_http_route(raw: &str) -> Option<String> {
         .strip_prefix("http://")
         .or_else(|| s.strip_prefix("https://"))
     {
-        if let Some(slash_pos) = after_scheme.find('/') {
-            s = &after_scheme[slash_pos..];
-        } else {
-            return None;
-        }
+        let slash_pos = after_scheme.find('/')?;
+        s = &after_scheme[slash_pos..];
     }
     if !s.starts_with('/') {
         return None;

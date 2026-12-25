@@ -592,6 +592,8 @@ impl GraphRepository {
                         let edge = crate::graph::schema::ChronosEdge {
                             kind: edge_kind.clone(),
                             call_site_line: None,
+                            call_site_lines: Vec::new(),
+                            call_loop_depth: 0,
                             coverage_traced: matches!(edge_kind, crate::graph::schema::EdgeKind::Tests),
                         };
                         if graph

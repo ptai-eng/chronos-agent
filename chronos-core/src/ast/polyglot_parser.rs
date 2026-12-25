@@ -11,7 +11,7 @@ pub use crate::ast::route_extractor::{
 };
 
 use crate::ast::route_guard::{excluded_line_ranges, SourceLang};
-use crate::ast::ts_parser::{CallRef, ImportRef, ParsedModule};
+use crate::ast::ts_parser::{CallKind, CallRef, ImportRef, ParsedModule};
 use crate::graph::schema::{ChronosNode, NodeId, NodeKind, SourceLocation};
 use anyhow::{Context, Result};
 use std::path::Path;
@@ -45,7 +45,7 @@ impl GoParser {
         parse_with_walker(tree.root_node(), SourceLang::Go, file_path, source, Self::walk_go)
     }
 
-    fn walk_go(node: Node, ctx: &mut WalkContext<'_>, current_fn: Option<&str>) {
+    fn walk_go(node: Node, ctx: &mut WalkContext<'_>, current_fn: Option<(&str, &NodeId)>) {
         match node.kind() {
             "function_declaration" | "method_declaration" => {
                 if let Some(name_node) = node.child_by_field_name("name") {
@@ -55,10 +55,10 @@ impl GoParser {
                             || raw_name.starts_with("Benchmark")
                             || raw_name.starts_with("Example")
                             || raw_name.starts_with("Fuzz");
-                        ctx.push_function(node, &raw_name, &raw_name, is_test);
+                        let fn_id = ctx.push_function(node, &raw_name, &raw_name, is_test);
                         let mut cursor = node.walk();
                         for child in node.children(&mut cursor) {
-                            Self::walk_go(child, ctx, Some(&raw_name));
+                            Self::walk_go(child, ctx, Some((&raw_name, &fn_id)));
                         }
                         return;
                     }
@@ -78,9 +78,25 @@ impl GoParser {
             }
             "call_expression" => {
                 if let Some(fn_node) = node.child_by_field_name("function") {
-                    let raw = node_text(fn_node, ctx.source);
-                    let callee = raw.rsplit('.').next().unwrap_or(&raw).trim();
-                    ctx.push_call(current_fn, callee, node);
+                    let (callee, qualifier, kind, line) = match fn_node.kind() {
+                        "selector_expression" => {
+                            let field = fn_node.child_by_field_name("field");
+                            let op = fn_node
+                                .child_by_field_name("operand")
+                                .map(|n| node_text(n, ctx.source))
+                                .filter(|s| !s.is_empty() && !s.contains('\n'));
+                            let (c, l) = field
+                                .map(|f| (node_text(f, ctx.source), f.start_position().row + 1))
+                                .unwrap_or_else(|| (String::new(), fn_node.end_position().row + 1));
+                            (c, op, CallKind::Method, l)
+                        }
+                        _ => {
+                            let raw = node_text(fn_node, ctx.source);
+                            let c = raw.rsplit('.').next().unwrap_or(&raw).trim().to_string();
+                            (c, None, CallKind::Free, fn_node.start_position().row + 1)
+                        }
+                    };
+                    ctx.push_call(current_fn, &callee, qualifier, kind, line, node);
                 }
             }
             _ => {}
@@ -134,7 +150,7 @@ impl CppParser {
         parse_with_walker(tree.root_node(), SourceLang::Cpp, file_path, source, Self::walk_cpp)
     }
 
-    fn walk_cpp(node: Node, ctx: &mut WalkContext<'_>, current_fn: Option<&str>) {
+    fn walk_cpp(node: Node, ctx: &mut WalkContext<'_>, current_fn: Option<(&str, &NodeId)>) {
         match node.kind() {
             "function_definition" => {
                 if let Some(decl) = node.child_by_field_name("declarator") {
@@ -149,10 +165,10 @@ impl CppParser {
                             raw_name
                         };
                         let short_name = fn_name.rsplit("::").next().unwrap_or(&fn_name).to_string();
-                        ctx.push_function(node, &short_name, &fn_name, is_gtest);
+                        let fn_id = ctx.push_function(node, &short_name, &fn_name, is_gtest);
                         let mut cursor = node.walk();
                         for child in node.children(&mut cursor) {
-                            Self::walk_cpp(child, ctx, Some(&short_name));
+                            Self::walk_cpp(child, ctx, Some((&short_name, &fn_id)));
                         }
                         return;
                     }
@@ -173,9 +189,36 @@ impl CppParser {
             }
             "call_expression" => {
                 if let Some(fn_node) = node.child_by_field_name("function") {
-                    let raw = node_text(fn_node, ctx.source);
-                    let callee = raw.rsplit(['.', ':', '>']).next().unwrap_or(&raw).trim();
-                    ctx.push_call(current_fn, callee, node);
+                    let (callee, qualifier, kind, line) = match fn_node.kind() {
+                        "field_expression" => {
+                            let field = fn_node.child_by_field_name("field");
+                            let arg = fn_node
+                                .child_by_field_name("argument")
+                                .map(|n| node_text(n, ctx.source))
+                                .filter(|s| !s.is_empty() && !s.contains('\n'));
+                            let (c, l) = field
+                                .map(|f| (node_text(f, ctx.source), f.start_position().row + 1))
+                                .unwrap_or_else(|| (String::new(), fn_node.end_position().row + 1));
+                            (c, arg, CallKind::Method, l)
+                        }
+                        "qualified_identifier" => {
+                            let name = fn_node.child_by_field_name("name");
+                            let scope = fn_node
+                                .child_by_field_name("scope")
+                                .map(|n| node_text(n, ctx.source))
+                                .filter(|s| !s.is_empty());
+                            let (c, l) = name
+                                .map(|n| (node_text(n, ctx.source), n.start_position().row + 1))
+                                .unwrap_or_else(|| (String::new(), fn_node.end_position().row + 1));
+                            (c, scope, CallKind::ScopedAssoc, l)
+                        }
+                        _ => {
+                            let raw = node_text(fn_node, ctx.source);
+                            let c = raw.rsplit(['.', ':', '>']).next().unwrap_or(&raw).trim().to_string();
+                            (c, None, CallKind::Free, fn_node.start_position().row + 1)
+                        }
+                    };
+                    ctx.push_call(current_fn, &callee, qualifier, kind, line, node);
                 }
             }
             _ => {}
@@ -249,7 +292,7 @@ impl JavaParser {
         parse_with_walker(tree.root_node(), SourceLang::Java, file_path, source, Self::walk_java)
     }
 
-    fn walk_java(node: Node, ctx: &mut WalkContext<'_>, current_fn: Option<&str>) {
+    fn walk_java(node: Node, ctx: &mut WalkContext<'_>, current_fn: Option<(&str, &NodeId)>) {
         match node.kind() {
             "class_declaration" | "interface_declaration" | "record_declaration" => {
                 if let Some(name_node) = node.child_by_field_name("name") {
@@ -270,7 +313,7 @@ impl JavaParser {
                             || full_text.contains("@DeleteMapping")
                             || full_text.contains("@RequestMapping");
 
-                        ctx.push_function(node, &name, &name, is_test);
+                        let fn_id = ctx.push_function(node, &name, &name, is_test);
                         if is_route {
                             let route_id = NodeId::new(ctx.file_str, &name, &NodeKind::ApiRoute);
                             ctx.module.api_routes.push(ChronosNode::new(
@@ -284,7 +327,7 @@ impl JavaParser {
 
                         let mut cursor = node.walk();
                         for child in node.children(&mut cursor) {
-                            Self::walk_java(child, ctx, Some(&name));
+                            Self::walk_java(child, ctx, Some((&name, &fn_id)));
                         }
                         return;
                     }
@@ -304,7 +347,14 @@ impl JavaParser {
             }
             "method_invocation" => {
                 if let Some(name_node) = node.child_by_field_name("name") {
-                    ctx.push_call(current_fn, &node_text(name_node, ctx.source), node);
+                    let callee = node_text(name_node, ctx.source);
+                    let qualifier = node
+                        .child_by_field_name("object")
+                        .map(|n| node_text(n, ctx.source))
+                        .filter(|s| !s.is_empty() && !s.contains('\n'));
+                    let kind = if qualifier.is_some() { CallKind::Method } else { CallKind::Free };
+                    let line = name_node.start_position().row + 1;
+                    ctx.push_call(current_fn, &callee, qualifier, kind, line, node);
                 }
             }
             _ => {}
@@ -327,11 +377,11 @@ struct WalkContext<'a> {
 }
 
 impl WalkContext<'_> {
-    fn push_function(&mut self, node: Node, name: &str, qualified_suffix: &str, is_test: bool) {
+    fn push_function(&mut self, node: Node, name: &str, qualified_suffix: &str, is_test: bool) -> NodeId {
         let kind = if is_test { NodeKind::TestCase } else { NodeKind::Function };
         let id = NodeId::new(self.file_str, name, &kind);
         let mut cnode = ChronosNode::new(
-            id,
+            id.clone(),
             kind,
             name,
             format!("{}::{qualified_suffix}", self.file_str),
@@ -347,6 +397,7 @@ impl WalkContext<'_> {
         } else {
             self.module.functions.push(cnode);
         }
+        id
     }
 
     fn push_class(&mut self, node: Node, name: &str) {
@@ -371,12 +422,28 @@ impl WalkContext<'_> {
         });
     }
 
-    fn push_call(&mut self, current_fn: Option<&str>, callee: &str, node: Node) {
+    fn push_call(
+        &mut self,
+        current_fn: Option<(&str, &NodeId)>,
+        callee: &str,
+        qualifier: Option<String>,
+        call_kind: CallKind,
+        call_site_line: usize,
+        node: Node,
+    ) {
         if !callee.is_empty() {
+            let (caller_name, caller_id) = match current_fn {
+                Some((name, id)) => (name.to_string(), Some(id.clone())),
+                None => ("<module>".to_string(), None),
+            };
             self.module.call_refs.push(CallRef {
-                caller_name: current_fn.unwrap_or("<module>").to_string(),
+                caller_name,
+                caller_id,
                 callee_name: callee.to_string(),
-                call_site_line: node.start_position().row + 1,
+                qualifier,
+                call_kind,
+                call_site_line,
+                enclosing_loop_depth: enclosing_loop_depth(node),
             });
         }
     }
@@ -387,7 +454,7 @@ fn parse_with_walker(
     lang: SourceLang,
     file_path: &Path,
     source: &str,
-    walk: fn(Node, &mut WalkContext<'_>, Option<&str>),
+    walk: fn(Node, &mut WalkContext<'_>, Option<(&str, &NodeId)>),
 ) -> Result<ParsedModule> {
     let mut module = ParsedModule::new(file_path.to_path_buf());
     module.sloc = count_sloc(source);
