@@ -1,0 +1,219 @@
+{
+  "schema_version": "1.0",
+  "workspace": "ripgrep",
+  "scip_index": "ripgrep-v1.9.0.scip",
+  "metrics": {
+    "precision": 0.9696493159301777,
+    "internal_recall": 0.5473860530723794,
+    "matched_chronos_edges": 6166,
+    "false_chronos_edges": 193,
+    "verifiable_chronos_edges": 6359,
+    "unverifiable_chronos_edges": 168,
+    "in_scope_chronos_edges": 6527,
+    "total_chronos_edges": 6535,
+    "matched_oracle_calls": 6209,
+    "total_oracle_calls": 11343,
+    "internal_fn_defs": 3805,
+    "homonym_false_edges": 159,
+    "homonym_false_edge_share": 0.8238341968911918
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "is_match",
+      "false_edges": 26,
+      "homonym_false_edges": 26,
+      "chronos_target_files": [
+        "crates/matcher/src/lib.rs"
+      ]
+    },
+    {
+      "callee_name": "is_empty",
+      "false_edges": 23,
+      "homonym_false_edges": 5,
+      "chronos_target_files": [
+        "crates/matcher/src/lib.rs"
+      ]
+    },
+    {
+      "callee_name": "matched",
+      "false_edges": 21,
+      "homonym_false_edges": 21,
+      "chronos_target_files": [
+        "crates/ignore/src/dir.rs",
+        "crates/ignore/src/incremental.rs",
+        "crates/ignore/src/overrides.rs",
+        "crates/printer/src/standard.rs",
+        "crates/searcher/src/sink.rs"
+      ]
+    },
+    {
+      "callee_name": "start",
+      "false_edges": 19,
+      "homonym_false_edges": 19,
+      "chronos_target_files": [
+        "crates/printer/src/standard.rs"
+      ]
+    },
+    {
+      "callee_name": "end",
+      "false_edges": 9,
+      "homonym_false_edges": 9,
+      "chronos_target_files": [
+        "crates/printer/src/standard.rs"
+      ]
+    },
+    {
+      "callee_name": "path",
+      "false_edges": 8,
+      "homonym_false_edges": 6,
+      "chronos_target_files": [
+        "crates/ignore/examples/walk.rs",
+        "crates/ignore/src/gitignore.rs",
+        "crates/ignore/src/overrides.rs",
+        "crates/ignore/src/walk.rs",
+        "crates/printer/src/standard.rs",
+        "crates/printer/src/summary.rs"
+      ]
+    },
+    {
+      "callee_name": "check",
+      "false_edges": 6,
+      "homonym_false_edges": 6,
+      "chronos_target_files": [
+        "crates/regex/src/ban.rs"
+      ]
+    },
+    {
+      "callee_name": "has_match",
+      "false_edges": 6,
+      "homonym_false_edges": 6,
+      "chronos_target_files": [
+        "crates/core/search.rs"
+      ]
+    },
+    {
+      "callee_name": "stats",
+      "false_edges": 6,
+      "homonym_false_edges": 6,
+      "chronos_target_files": [
+        "crates/core/search.rs"
+      ]
+    },
+    {
+      "callee_name": "imp",
+      "false_edges": 5,
+      "homonym_false_edges": 5,
+      "chronos_target_files": [
+        "crates/cli/src/lib.rs",
+        "crates/ignore/src/pathutil.rs"
+      ]
+    },
+    {
+      "callee_name": "error_io",
+      "false_edges": 4,
+      "homonym_false_edges": 4,
+      "chronos_target_files": [
+        "crates/searcher/src/sink.rs"
+      ]
+    },
+    {
+      "callee_name": "from_path",
+      "false_edges": 4,
+      "homonym_false_edges": 4,
+      "chronos_target_files": [
+        "crates/ignore/src/walk.rs",
+        "crates/printer/src/hyperlink/mod.rs"
+      ]
+    },
+    {
+      "callee_name": "capture_index",
+      "false_edges": 3,
+      "homonym_false_edges": 3,
+      "chronos_target_files": [
+        "crates/matcher/src/lib.rs"
+      ]
+    },
+    {
+      "callee_name": "context",
+      "false_edges": 3,
+      "homonym_false_edges": 3,
+      "chronos_target_files": [
+        "crates/searcher/src/sink.rs"
+      ]
+    },
+    {
+      "callee_name": "count",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "crates/searcher/src/lines.rs"
+      ]
+    },
+    {
+      "callee_name": "repeat",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "tests/util.rs"
+      ]
+    },
+    {
+      "callee_name": "begin",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "crates/printer/src/standard.rs",
+        "crates/searcher/src/sink.rs"
+      ]
+    },
+    {
+      "callee_name": "column",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "crates/printer/src/standard.rs"
+      ]
+    },
+    {
+      "callee_name": "device_num",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "crates/ignore/src/walk.rs"
+      ]
+    },
+    {
+      "callee_name": "error_message",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "crates/searcher/src/sink.rs"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 1669,
+    "oracle_files": 103,
+    "chronos_files": 86,
+    "shared_files": 85,
+    "oracle_only_files": 18,
+    "chronos_only_files": 1,
+    "out_of_scope_chronos_edges": 8,
+    "verifiable_edge_ratio": 0.9742607629845258
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, trait-object dynamic dispatch (dyn Trait), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge deduplicates Calls edges per (caller, callee) pair keeping only the first call_site_line; subsequent calls to the same callee inside one function are not stored as separate graph edges.",
+    "168 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "8 CHRONOS edges originated in 1 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring.",
+    "18 files indexed by SCIP had no corresponding nodes in the CHRONOS workspace graph."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

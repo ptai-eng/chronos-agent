@@ -4,7 +4,16 @@
 
 ## Why This Exists
 
-Tree-sitter-only call resolvers can easily over-link homonym symbols (such as `new`, `as_str`, `default`, `ok`, `find`) or silently miss qualified calls. This harness establishes an objective, reproducible baseline (`baseline-v1.8.2.json`) before modifying the call resolver in `v1.9.0`.
+Tree-sitter-only call resolvers can easily over-link homonym symbols (such as `new`, `as_str`, `default`, `ok`, `find`) or silently miss qualified calls. This harness establishes objective, reproducible baselines (`baseline-v1.8.2.json`, `baseline-v1.9.0-chronos.json`, `baseline-v1.9.0-ripgrep.json`) across both self-evaluation and external Rust corpora.
+
+## Verified Release Progression (`v1.8.2` -> `v1.9.0`)
+
+| Corpus | Release | Precision | Internal Recall | Homonym FPs | Unverifiable Edges | Baseline Artifact |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`CHRONOS-AGENT`** (self) | `v1.8.2` | `87.61%` (`1216/1388`) | `56.55%` (`1218/2154`) | `148` | `352` | `baseline-v1.8.2.json` |
+| **`CHRONOS-AGENT`** (self) | **`v1.9.0`** | **`99.91%`** (`2283/2285`) | **`88.78%`** (`2286/2575`) | **`2`** | **`6`** | `baseline-v1.9.0-chronos.json` |
+| **`ripgrep`** (`496a9db8afade4e21334133af92fabff15f7cf4e`) | `v1.8.2` | `47.96%` (`2027/4226`) | `17.95%` (`2036/11343`) | `1,260` | `1,361` | *(pre-v1.9.0 audit)* |
+| **`ripgrep`** (`496a9db8afade4e21334133af92fabff15f7cf4e`) | **`v1.9.0`** | **`96.96%`** (`6166/6359`) | **`54.74%`** (`6209/11343`) | **`159`** | **`168`** | `baseline-v1.9.0-ripgrep.json` |
 
 ## Running the Harness
 
@@ -48,6 +57,6 @@ bash scripts/eval_scip.sh --workspace . --output benchmarks/eval/baseline-v1.8.2
 ## Known Limitations (`residual_unknowns`)
 
 Every JSON report carries explicit `coverage` and `residual_unknowns` fields:
-- `rust-analyzer scip` does not emit complete call occurrences for calls expanded inside declarative/procedural macros, `dyn Trait` dynamic dispatch, closures/function pointers, or `build.rs` generated code.
-- `ChronosGraph::add_edge` currently deduplicates `Calls` edges per `(caller, callee)` pair and keeps only the first `call_site_line`, which lowers line-level recall when a caller invokes the same callee multiple times.
+- `rust-analyzer scip` does not emit complete call occurrences for calls expanded inside declarative/procedural macros (such as `ripgrep`'s `rgtest!` test macros), `dyn Trait` dynamic dispatch, closures/function pointers, or `build.rs` generated code.
+- As of `v1.9.0`, `ChronosGraph::add_edge` merges all distinct call-site lines per `(caller, callee)` edge into `call_site_lines: Vec<usize>` and `chronos-eval` scores every call site via `edge.all_call_site_lines()`, eliminating the single-line deduplication recall loss present in `v1.8.2`.
 - Consequently, metrics are designed for **relative regression comparison across releases** (`v1.8.2` -> `v1.9.0` -> `v2.0.0`), not as an absolute ceiling of static analysis.

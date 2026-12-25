@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "chronos-cli"
-version = "1.8.2"
+version = "1.9.0"
 dependencies = [
  "anyhow",
  "chronos-core",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "chronos-core"
-version = "1.8.2"
+version = "1.9.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "chronos-eval"
-version = "1.8.2"
+version = "1.9.0"
 dependencies = [
  "anyhow",
  "chronos-core",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "chronos-mcp"
-version = "1.8.2"
+version = "1.9.0"
 dependencies = [
  "anyhow",
  "chronos-core",

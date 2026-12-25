@@ -91,7 +91,7 @@ impl ChronosGraph {
             out_adj[idx.index()] = self
                 .graph
                 .edges_directed(idx, petgraph::Direction::Outgoing)
-                .filter(|e| matches!(e.weight().kind, EdgeKind::Calls))
+                .filter(|e| matches!(e.weight().kind, EdgeKind::Calls) && e.source() != e.target())
                 .map(|e| e.target().index())
                 .collect();
         }
@@ -177,6 +177,9 @@ impl ChronosGraph {
         for edge in self.graph.edge_references() {
             let u = edge.source().index();
             let v = edge.target().index();
+            if u == v {
+                continue;
+            }
             match direction {
                 PprDirection::Bidirectional => {
                     if matches!(

@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0",
+  "workspace": "CHRONOS-AGENT",
+  "scip_index": "chronos-v1.9.0.scip",
+  "metrics": {
+    "precision": 0.9991247264770241,
+    "internal_recall": 0.8877669902912622,
+    "matched_chronos_edges": 2283,
+    "false_chronos_edges": 2,
+    "verifiable_chronos_edges": 2285,
+    "unverifiable_chronos_edges": 6,
+    "in_scope_chronos_edges": 2291,
+    "total_chronos_edges": 2366,
+    "matched_oracle_calls": 2286,
+    "total_oracle_calls": 2575,
+    "internal_fn_defs": 837,
+    "homonym_false_edges": 2,
+    "homonym_false_edge_share": 1.0
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "execute_mutant",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/mutation/arena.rs"
+      ]
+    },
+    {
+      "callee_name": "run",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-cli/src/commands/audit.rs"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 654,
+    "oracle_files": 102,
+    "chronos_files": 101,
+    "shared_files": 91,
+    "oracle_only_files": 11,
+    "chronos_only_files": 10,
+    "out_of_scope_chronos_edges": 75,
+    "verifiable_edge_ratio": 0.9973810563072893
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, trait-object dynamic dispatch (dyn Trait), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge deduplicates Calls edges per (caller, callee) pair keeping only the first call_site_line; subsequent calls to the same callee inside one function are not stored as separate graph edges.",
+    "6 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "75 CHRONOS edges originated in 10 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring.",
+    "11 files indexed by SCIP had no corresponding nodes in the CHRONOS workspace graph."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

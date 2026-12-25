@@ -21,26 +21,26 @@ This workspace ships native Antigravity customizations under `.agents/skills/chr
 
 ## 3. 5D Knowledge Graph Snapshot
 
-- **Indexed Symbols:** `947` nodes (`633` functions, `165` tests) | **Directed Edges:** `2263` (`2009` resolved calls, `353` unresolved dynamic calls)
-- **Language Distribution:** Rust (878), TypeScript (36), JavaScript (20), Python (10), C (3)
+- **Indexed Symbols:** `1050` nodes (`692` functions, `202` tests) | **Directed Edges:** `2323` (`2378` resolved calls, `654` unresolved dynamic calls)
+- **Language Distribution:** Rust (981), TypeScript (36), JavaScript (20), Python (10), C (3)
 - **Runtime Telemetry Hydrated:** `Cold-Start Static + PageRank Mode` (`0` hot paths, `0` bottlenecks)
 
 ## 4. Architectural Modules (Label-Propagation Communities)
 
 | Module Cluster | Symbols | Internal Cohesion | Primary Symbols |
 | :--- | :---: | :---: | :--- |
-| `session` | 78 | 53% | `new`, `compute_line_text_edit`, `open_in_memory`, `strip_windows_verbatim` |
-| `graph/schema` | 66 | 43% | `lines`, `new`, `default`, `invalidate_caches` |
-| `graph/query` | 56 | 46% | `new`, `from_node`, `all_nodes`, `compute_pagerank` |
-| `ast/ts_parser` | 43 | 52% | `as_str`, `parse_source`, `new`, `ContentItem` |
-| `ast/edit` | 42 | 52% | `ok`, `from_ts_node`, `new`, `apply_edits_in_memory` |
-| `ast/refactor` | 34 | 43% | `language_for_path`, `GET /orders/:id`, `as_str`, `parse` |
-| `registry` | 34 | 65% | `new_with_options`, `new`, `new_shared_state_with_options`, `specs` |
-| `ast/polyglot_parser` | 30 | 73% | `node_text`, `new`, `extract_routes_and_http_calls_from_source`, `parse_source` |
-| `contract/signature` | 27 | 71% | `from_source`, `is_contract_breaking`, `diff`, `collapse_ws` |
-| `tests/persistent_test` | 25 | 51% | `NodeId`, `open`, `load_into_graph`, `open_repository_if_allowed` |
-| `mutation/arena` | 22 | 58% | `new`, `generate_ai_feedback_prompt`, `format_for_agent`, `suggest_assertion_for_mutant` |
-| `blast_radius/impact_matrix` | 21 | 47% | `new`, `from_graph`, `analyze`, `build_coverage_and_unknowns` |
+| `graph/schema` | 102 | 53% | `new`, `invalidate_caches`, `add_node`, `new` |
+| `session` | 76 | 57% | `open_in_memory`, `strip_windows_verbatim`, `is_supported`, `ensure_indexed` |
+| `ast/edit` | 39 | 75% | `new`, `apply_edits_in_memory`, `resolve_symbols`, `byte_to_line_col` |
+| `registry` | 34 | 84% | `specs`, `list_tools`, `to_json`, `new_shared_state_with_options` |
+| `ast/refactor` | 33 | 49% | `language_for_path`, `find_covering_tests`, `is_function_scope_kind`, `trace_verification_surfaces` |
+| `ast/polyglot_parser` | 32 | 68% | `parse_with_walker`, `node_text`, `new`, `new` |
+| `contract/signature` | 29 | 85% | `from_source`, `collapse_ws`, `extract_header_signature`, `from_parsed_module` |
+| `tests/persistent_test` | 29 | 55% | `ensure_schema`, `open`, `upsert_node_with_conn`, `validate_readonly_cypher` |
+| `ast/rs_parser` | 26 | 82% | `extract_rust_type_ident`, `has_preceding_attribute`, `join_rust_path`, `unwrap_rust_type` |
+| `ast/ts_parser` | 26 | 66% | `node_text`, `from_ts_node`, `get_child_text`, `extract_symbols` |
+| `tests/integration_test` | 26 | 40% | `new`, `nodes_by_kind`, `ingest_parsed_module`, `new` |
+| `blast_radius/impact_matrix` | 24 | 31% | `analyze`, `build_coverage_and_unknowns`, `truncate_60`, `needs_visual_dashboard` |
 
 ## 5. High-Centrality Hub Symbols (Blast-Radius Sensitive)
 
@@ -48,36 +48,36 @@ Modifying these structural hubs affects the largest transitive caller trees. **A
 
 | Symbol | Kind | File | PageRank | Fan-In | Fan-Out | Transitive Loop Depth |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: |
-| `new` | `Function` | `chronos-core/src/mutation/operators.rs:90` | `0.0237` | 30 | 1 | 10 |
-| `lines` | `Function` | `chronos-core/src/graph/schema.rs:112` | `0.0225` | 36 | 0 | 0 |
-| `compute_line_text_edit` | `Function` | `chronos-core/src/mutation/operators.rs:133` | `0.0207` | 1 | 2 | 10 |
-| `new` | `Function` | `chronos-core/src/graph/schema.rs:347` | `0.0169` | 23 | 2 | 0 |
-| `ok` | `Function` | `chronos-mcp/src/protocol.rs:40` | `0.0156` | 34 | 0 | 0 |
-| `as_str` | `Function` | `chronos-core/src/ast/symbol_editor.rs:31` | `0.0144` | 56 | 0 | 0 |
-| `NodeId` | `Class` | `chronos-core/src/graph/schema.rs:24` | `0.0097` | 6 | 0 | 0 |
-| `default` | `Function` | `chronos-core/src/graph/schema.rs:1305` | `0.0092` | 3 | 1 | 0 |
-| `new` | `Function` | `chronos-core/src/contract/signature.rs:124` | `0.0090` | 23 | 0 | 0 |
-| `new` | `Function` | `chronos-core/src/telemetry/adapter.rs:116` | `0.0081` | 37 | 0 | 0 |
+| `new` | `Function` | `chronos-core/src/graph/schema.rs:397` | `0.0096` | 67 | 0 | 0 |
+| `open_in_memory` | `Function` | `chronos-core/src/session.rs:113` | `0.0075` | 28 | 3 | 0 |
+| `invalidate_caches` | `Function` | `chronos-core/src/graph/schema.rs:416` | `0.0074` | 5 | 0 | 0 |
+| `language_for_path` | `Function` | `chronos-core/src/ast/dispatcher.rs:37` | `0.0058` | 5 | 0 | 0 |
+| `new` | `Function` | `chronos-core/src/ast/ts_parser.rs:121` | `0.0057` | 19 | 0 | 0 |
+| `strip_windows_verbatim` | `Function` | `chronos-core/src/session.rs:492` | `0.0054` | 5 | 0 | 0 |
+| `node_text` | `Function` | `chronos-core/src/ast/ts_parser.rs:716` | `0.0053` | 10 | 0 | 0 |
+| `new` | `Function` | `chronos-core/src/telemetry/adapter.rs:116` | `0.0050` | 7 | 0 | 0 |
+| `is_supported` | `Function` | `chronos-core/src/ast/dispatcher.rs:95` | `0.0047` | 9 | 1 | 0 |
+| `add_node` | `Function` | `chronos-core/src/graph/schema.rs:465` | `0.0044` | 31 | 1 | 0 |
 
 ## 6. Algorithmic Complexity & Loop Hotspots
 
 Functions with interprocedural nested loops (`transitive_loop_depth >= 2`), linear scans inside loops ($O(N^2)$ risk), or recursion:
 
-- **`extract_decorated`** (`chronos-core/src/ast/py_parser.rs:234`) — `transitive_loop_depth=10`, `linear_scan_in_loop=11`, `alloc_in_loop=4`, `recursive=true`
-- **`generate_mutants`** (`chronos-core/src/mutation/operators.rs:163`) — `transitive_loop_depth=10`, `linear_scan_in_loop=5`, `alloc_in_loop=5`, `recursive=false`
-- **`collect_usage_classification`** (`chronos-core/src/ast/refactor.rs:762`) — `transitive_loop_depth=10`, `linear_scan_in_loop=3`, `alloc_in_loop=12`, `recursive=false`
-- **`evaluate`** (`chronos-eval/src/metrics.rs:75`) — `transitive_loop_depth=10`, `linear_scan_in_loop=1`, `alloc_in_loop=4`, `recursive=false`
-- **`sync_workspace_incremental`** (`chronos-core/src/graph/persistent.rs:619`) — `transitive_loop_depth=10`, `linear_scan_in_loop=1`, `alloc_in_loop=1`, `recursive=false`
-- **`main`** (`chronos-cli/src/main.rs:341`) — `transitive_loop_depth=10`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
-- **`execute_rename`** (`chronos-core/src/ast/refactor.rs:182`) — `transitive_loop_depth=10`, `linear_scan_in_loop=0`, `alloc_in_loop=5`, `recursive=false`
-- **`execute_safe_delete`** (`chronos-core/src/ast/refactor.rs:416`) — `transitive_loop_depth=10`, `linear_scan_in_loop=0`, `alloc_in_loop=2`, `recursive=false`
-- **`dispatch`** (`chronos-mcp/src/registry.rs:45`) — `transitive_loop_depth=10`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
-- **`run`** (`chronos-core/src/mutation/arena.rs:170`) — `transitive_loop_depth=10`, `linear_scan_in_loop=0`, `alloc_in_loop=3`, `recursive=false`
+- **`main`** (`chronos-cli/src/main.rs:341`) — `transitive_loop_depth=6`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`collect_usage_classification`** (`chronos-core/src/ast/refactor.rs:762`) — `transitive_loop_depth=5`, `linear_scan_in_loop=3`, `alloc_in_loop=12`, `recursive=false`
+- **`sync_workspace_incremental`** (`chronos-core/src/graph/persistent.rs:526`) — `transitive_loop_depth=5`, `linear_scan_in_loop=1`, `alloc_in_loop=1`, `recursive=false`
+- **`execute_rename`** (`chronos-core/src/ast/refactor.rs:182`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=5`, `recursive=false`
+- **`run`** (`chronos-cli/src/commands/graph.rs:10`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=1`, `recursive=false`
+- **`run`** (`chronos-cli/src/commands/lsp_hydrate.rs:15`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`index_file_list`** (`chronos-core/src/session.rs:290`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=6`, `recursive=false`
+- **`handle_generate_agents_md`** (`chronos-mcp/src/tools/generate_agents_md.rs:15`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=1`, `recursive=false`
+- **`handle_explore`** (`chronos-mcp/src/tools/explore.rs:16`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`extract_chronos_calls`** (`chronos-eval/src/chronos_side.rs:34`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=7`, `recursive=false`
 
 ## 7. Cross-Boundary API Routes (Frontend <-> Backend Stitched)
 
 - **`GET /orders`** (`fixtures/ts-express-api/src/orderService.ts:183`) — no stitched callers
-- **`GET /orders/:id`** (`fixtures/ts-express-api/src/orderService.ts:192`) — called by `run_lsp_session`, `is_test_module`, `is_call_callee_position`, `is_member_access_target`, `is_module_qualifier_in_scoped_path`, `is_other_symbol_declaration_name`, `locate_symbol_with_trivia`
+- **`GET /orders/:id`** (`fixtures/ts-express-api/src/orderService.ts:192`) — no stitched callers
 - **`POST /orders/:id/discount`** (`fixtures/ts-express-api/src/orderService.ts:202`) — no stitched callers
 - **`ROUTE /orders`** (`fixtures/ts-express-api/src/orderService.ts:183`) — no stitched callers
 - **`ROUTE /orders/:id`** (`fixtures/ts-express-api/src/orderService.ts:192`) — no stitched callers
@@ -87,16 +87,16 @@ Functions with interprocedural nested loops (`transitive_loop_depth >= 2`), line
 
 Files that historically change together in Git commits. When modifying the left file, verify whether the right partner also requires updates:
 
-- `.github/workflows/ci.yml` $\rightarrow$ `Cargo.lock` (**100%** co-change confidence)
-- `.github/workflows/ci.yml` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
-- `.github/workflows/ci.yml` $\rightarrow$ `.gitignore` (**100%** co-change confidence)
-- `.github/workflows/ci.yml` $\rightarrow$ `README.md` (**100%** co-change confidence)
 - `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `server.json` (**100%** co-change confidence)
-- `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `npm/chronos-mcp/package.json` (**100%** co-change confidence)
 - `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `Dockerfile` (**100%** co-change confidence)
-- `.gitignore` $\rightarrow$ `README.md` (**100%** co-change confidence)
-- `.gitignore` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
+- `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `npm/chronos-mcp/package.json` (**100%** co-change confidence)
 - `.gitignore` $\rightarrow$ `Cargo.lock` (**100%** co-change confidence)
 - `.gitignore` $\rightarrow$ `.github/workflows/ci.yml` (**100%** co-change confidence)
+- `.gitignore` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
+- `.gitignore` $\rightarrow$ `README.md` (**100%** co-change confidence)
 - `Cargo.lock` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
+- `SECURITY.md` $\rightarrow$ `integrations/INTEGRATIONS.md` (**100%** co-change confidence)
+- `SECURITY.md` $\rightarrow$ `assets/chronos_architecture.svg` (**100%** co-change confidence)
+- `SECURITY.md` $\rightarrow$ `README.md` (**100%** co-change confidence)
+- `assets/chronos_architecture.svg` $\rightarrow$ `README.md` (**100%** co-change confidence)
 

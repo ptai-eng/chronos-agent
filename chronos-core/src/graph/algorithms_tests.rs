@@ -192,3 +192,41 @@ fn test_scc_matches_differential_brute_force_oracle_on_10_node_dag() {
         assert!(!node.heuristics.is_recursive, "DAG node n{i} must not be recursive");
     }
 }
+
+#[test]
+fn test_pagerank_ignores_self_loop_sink_trap() {
+    use super::PprDirection;
+
+    let mut graph = ChronosGraph::new();
+    let hub = add_fn_with_loop_depth(&mut graph, "core_hub", 0);
+    let rec_leaf = add_fn_with_loop_depth(&mut graph, "rec_leaf", 0);
+    let callers: Vec<NodeId> = (0..4)
+        .map(|i| add_fn_with_loop_depth(&mut graph, &format!("caller_{i}"), 0))
+        .collect();
+
+    for c in &callers {
+        add_call_edge(&mut graph, c, &hub, 0);
+    }
+    add_call_edge(&mut graph, &callers[0], &rec_leaf, 0);
+    // Self-loop kept in graph for SCIP recall & Tarjan SCC, but must NOT trap PageRank mass.
+    add_call_edge(&mut graph, &rec_leaf, &rec_leaf, 0);
+
+    let pr = graph.compute_pagerank(20, 0.85);
+    assert!(
+        pr[&hub] > pr[&rec_leaf],
+        "Multi-caller hub ({:.6}) must outrank fan_out=1 self-recursive leaf ({:.6})",
+        pr[&hub],
+        pr[&rec_leaf]
+    );
+
+    let ppr = graph.compute_personalized_pagerank(&[(rec_leaf.clone(), 1.0)], PprDirection::Reverse, 20, 0.85);
+    let ppr_sum: f64 = ppr.values().sum();
+    assert!(
+        (ppr_sum - 1.0).abs() < 1e-5,
+        "PPR with self-loop must conserve mass (~1.0), got {ppr_sum}"
+    );
+    assert!(
+        ppr[&callers[0]] > 0.0,
+        "Reverse PPR from self-recursive leaf must propagate to its caller"
+    );
+}
