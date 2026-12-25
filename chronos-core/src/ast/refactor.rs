@@ -1229,14 +1229,13 @@ fn is_import_specifier_node(id_node: tree_sitter::Node<'_>, source: &str, defini
 fn is_module_qualifier_in_scoped_path(id_node: tree_sitter::Node<'_>) -> bool {
     let mut curr = id_node;
     while let Some(parent) = curr.parent() {
-        if matches!(parent.kind(), "scoped_identifier" | "scoped_use_list") {
-            if parent
+        if matches!(parent.kind(), "scoped_identifier" | "scoped_use_list")
+            && parent
                 .child_by_field_name("path")
                 .map(|p| p.id() == curr.id())
                 .unwrap_or(false)
-            {
-                return true;
-            }
+        {
+            return true;
         }
         curr = parent;
     }
@@ -1423,7 +1422,7 @@ fn resolve_refactor_target(
 }
 
 fn short_symbol_name(name: &str) -> &str {
-    name.rsplit(|c| c == '.' || c == ':' || c == '/')
+    name.rsplit(['.', ':', '/'])
         .next()
         .unwrap_or(name)
 }

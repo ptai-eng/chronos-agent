@@ -423,7 +423,7 @@ pub fn locate_symbol_with_trivia(
         || has_visibility_export(decl_node, source, &node.name);
     let short_name = node
         .name
-        .rsplit(|c| c == '.' || c == ':')
+        .rsplit(['.', ':'])
         .next()
         .unwrap_or(&node.name);
     let has_entrypoint_attr = short_name == "main"
@@ -683,10 +683,13 @@ fn has_ts_private_or_static(method_node: tree_sitter::Node<'_>, bytes: &[u8]) ->
         if child.kind() == "private_property_identifier" {
             return true;
         }
-        if child.kind() == "accessibility_modifier" {
-            if child.utf8_text(bytes).map(|t| t.trim() == "private").unwrap_or(false) {
-                return true;
-            }
+        if child.kind() == "accessibility_modifier"
+            && child
+                .utf8_text(bytes)
+                .map(|t| t.trim() == "private")
+                .unwrap_or(false)
+        {
+            return true;
         }
         if child.kind() == "static" {
             return true;

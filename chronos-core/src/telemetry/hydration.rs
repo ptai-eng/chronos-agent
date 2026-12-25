@@ -13,8 +13,10 @@ use tracing::{debug, info};
 /// Strategy: Try exact match first, then suffix match (for qualified names).
 /// Nodes that don't match any profiler data remain in cold-start mode.
 pub fn hydrate_graph(graph: &mut ChronosGraph, session: &TelemetrySession) -> HydrationReport {
-    let mut report = HydrationReport::default();
-    report.total_profiled = session.functions.len();
+    let mut report = HydrationReport {
+        total_profiled: session.functions.len(),
+        ..Default::default()
+    };
 
     // Build a lookup: function_name → telemetry data
     let telem_lookup: std::collections::HashMap<&str, &crate::telemetry::adapter::TelemetryData> = session

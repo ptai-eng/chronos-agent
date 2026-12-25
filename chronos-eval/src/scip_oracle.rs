@@ -207,7 +207,7 @@ pub fn extract_scip_method_short_name(symbol: &str) -> String {
         None => before_suffix,
     };
     let raw = before_paren
-        .rsplit(|c| matches!(c, '/' | '#' | '.' | ' ' | ':' | ']'))
+        .rsplit(['/', '#', '.', ' ', ':', ']'])
         .next()
         .unwrap_or(before_paren);
     raw.trim_matches('`').to_string()

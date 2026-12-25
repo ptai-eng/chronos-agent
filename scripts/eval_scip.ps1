@@ -18,7 +18,13 @@ $ScipFullPath = if ([System.IO.Path]::IsPathRooted($ScipPath)) {
 }
 
 Write-Host "[1/2] Generating SCIP index via rust-analyzer in $WorkspacePath ..."
-& rust-analyzer scip $WorkspacePath --output $ScipFullPath
+$prevErrorActionPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    & rust-analyzer scip $WorkspacePath --output $ScipFullPath
+} finally {
+    $ErrorActionPreference = $prevErrorActionPreference
+}
 if ($LASTEXITCODE -ne 0) {
     throw "rust-analyzer scip failed with exit code $LASTEXITCODE"
 }
@@ -30,7 +36,13 @@ if (-not $DebugBuild) {
 }
 $cargoArgs += @("--", "--workspace", $WorkspacePath, "--scip", $ScipFullPath, "--json", $Output)
 
-& cargo @cargoArgs
+$prevErrorActionPreference = $ErrorActionPreference
+try {
+    $ErrorActionPreference = "Continue"
+    & cargo @cargoArgs
+} finally {
+    $ErrorActionPreference = $prevErrorActionPreference
+}
 if ($LASTEXITCODE -ne 0) {
     throw "chronos-eval failed with exit code $LASTEXITCODE"
 }

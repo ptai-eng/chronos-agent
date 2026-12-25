@@ -4,7 +4,7 @@ use chronos_core::lsp::{
     uri_to_relative_path, utf16_position_to_byte_offset,
 };
 use chronos_core::session::WorkspaceSession;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::Mutex;

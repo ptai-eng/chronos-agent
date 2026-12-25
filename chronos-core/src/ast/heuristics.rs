@@ -61,11 +61,13 @@ mod tests {
 
     #[test]
     fn test_clean_function_advisory() {
-        let mut h = StaticHeuristics::default();
-        h.cyclomatic_complexity = 2;
-        h.fan_out = 2;
-        h.param_count = 2;
-        h.sloc = 10;
+        let mut h = StaticHeuristics {
+            cyclomatic_complexity: 2,
+            fan_out: 2,
+            param_count: 2,
+            sloc: 10,
+            ..Default::default()
+        };
         h.compute_cognitive_load();
         
         let advisory = cold_start_advisory(&h, "cleanFunction");
@@ -74,11 +76,13 @@ mod tests {
 
     #[test]
     fn test_complex_function_advisory() {
-        let mut h = StaticHeuristics::default();
-        h.cyclomatic_complexity = 20;
-        h.fan_out = 12;
-        h.param_count = 6;
-        h.sloc = 80;
+        let mut h = StaticHeuristics {
+            cyclomatic_complexity: 20,
+            fan_out: 12,
+            param_count: 6,
+            sloc: 80,
+            ..Default::default()
+        };
         h.compute_cognitive_load();
         
         let advisory = cold_start_advisory(&h, "godFunction");

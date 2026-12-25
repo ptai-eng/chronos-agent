@@ -115,6 +115,8 @@ impl LspSemanticAdapter {
 
 /// Execute hybrid LSP resolution, transparently falling back to `AstSemanticAdapter` if
 /// no LSP server is installed, startup fails, or the request exceeds `timeout`.
+// Public API signature preserved for chronos-cli and external callers.
+#[allow(clippy::too_many_arguments)]
 pub async fn resolve_references_hybrid(
     session: &WorkspaceSession,
     abs_file: &Path,

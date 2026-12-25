@@ -44,8 +44,8 @@ pub enum SelectionStrategy {
 /// 1. Try graph traversal: walk inbound CALLS edges to find TestCase nodes
 /// 2. Fallback: look for test files matching the source file's module name
 /// 3. Last resort: indicate RunAll
-pub fn select_covering_tests<'g>(
-    graph: &'g ChronosGraph,
+pub fn select_covering_tests(
+    graph: &ChronosGraph,
     target_id: &NodeId,
     max_tests: usize,
 ) -> TestSelection {

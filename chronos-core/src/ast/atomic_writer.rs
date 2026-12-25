@@ -197,7 +197,7 @@ impl AtomicFileWriter {
         }
 
         let mut applied: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-        for ((path, content), (_, backup, meta)) in writes.iter().zip(backups.into_iter()) {
+        for ((path, content), (_, backup, meta)) in writes.iter().zip(backups) {
             let encoded = meta.encode_content(content);
             let step_res = Self::write_raw_atomic(path, &encoded)
                 .and_then(|_| after_write_hook(path));

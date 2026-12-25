@@ -156,7 +156,7 @@ fn parse_v8_cpuprofile_json(json: &Value) -> Result<TelemetrySession> {
             d
         })
         .collect();
-    functions.sort_by(|a, b| b.cpu_self_us.cmp(&a.cpu_self_us));
+    functions.sort_by_key(|a| std::cmp::Reverse(a.cpu_self_us));
 
     let mut session = TelemetrySession::new("v8-cpuprofile-offline");
     session.total_duration_ms = total_cpu_us as f64 / 1000.0;
@@ -252,7 +252,7 @@ fn parse_speedscope_json(json: &Value) -> Result<TelemetrySession> {
             d
         })
         .collect();
-    functions.sort_by(|a, b| b.cpu_self_us.cmp(&a.cpu_self_us));
+    functions.sort_by_key(|a| std::cmp::Reverse(a.cpu_self_us));
 
     let mut session = TelemetrySession::new("speedscope-offline");
     session.total_duration_ms = total_cpu_us as f64 / 1000.0;
@@ -321,7 +321,7 @@ fn parse_folded_stacks(raw: &str) -> Result<TelemetrySession> {
             d
         })
         .collect();
-    functions.sort_by(|a, b| b.cpu_self_us.cmp(&a.cpu_self_us));
+    functions.sort_by_key(|a| std::cmp::Reverse(a.cpu_self_us));
 
     let mut session = TelemetrySession::new("flamegraph-folded-offline");
     session.total_duration_ms = total_cpu_us as f64 / 1000.0;
@@ -387,7 +387,7 @@ fn parse_otlp_trace_json(json: &Value) -> Result<TelemetrySession> {
             d
         })
         .collect();
-    functions.sort_by(|a, b| b.cpu_self_us.cmp(&a.cpu_self_us));
+    functions.sort_by_key(|a| std::cmp::Reverse(a.cpu_self_us));
 
     let mut session = TelemetrySession::new("otlp-trace-offline");
     session.total_duration_ms = total_cpu_us as f64 / 1000.0;

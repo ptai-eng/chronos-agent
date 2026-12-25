@@ -229,22 +229,22 @@ impl CdpV8Adapter {
 
         // Enable profiler domain
         let req = serde_json::to_string(&CdpRequest { id: msg_id, method: "Profiler.enable".into(), params: json!({}) }).unwrap();
-        write.send(Message::Text(req.into())).await?;
+        write.send(Message::Text(req)).await?;
         msg_id += 1;
 
         // Start CPU sampling profiler
         let req = serde_json::to_string(&CdpRequest { id: msg_id, method: "Profiler.start".into(), params: json!({}) }).unwrap();
-        write.send(Message::Text(req.into())).await?;
+        write.send(Message::Text(req)).await?;
         msg_id += 1;
 
         // Enable Runtime domain
         let req = serde_json::to_string(&CdpRequest { id: msg_id, method: "Runtime.enable".into(), params: json!({}) }).unwrap();
-        write.send(Message::Text(req.into())).await?;
+        write.send(Message::Text(req)).await?;
         msg_id += 1;
 
         // Resume execution (process was paused at --inspect-brk)
         let req = serde_json::to_string(&CdpRequest { id: msg_id, method: "Runtime.runIfWaitingForDebugger".into(), params: json!({}) }).unwrap();
-        write.send(Message::Text(req.into())).await?;
+        write.send(Message::Text(req)).await?;
         msg_id += 1;
 
         // Wait for the execution to complete (listen for Runtime.executionContextDestroyed)
@@ -263,7 +263,7 @@ impl CdpV8Adapter {
                 method: "Profiler.stop".to_string(),
                 params: json!({}),
             }).unwrap();
-            write.send(Message::Text(stop_req.into())).await.ok();
+            write.send(Message::Text(stop_req)).await.ok();
 
             // Collect the profile result
             while let Some(msg) = read.next().await {
@@ -356,7 +356,7 @@ impl CdpV8Adapter {
         }
 
         // Sort by CPU usage descending
-        result.sort_by(|a, b| b.cpu_self_us.cmp(&a.cpu_self_us));
+        result.sort_by_key(|a| std::cmp::Reverse(a.cpu_self_us));
         result
     }
 }
@@ -392,6 +392,6 @@ mod tests {
         let f1 = rand_factor(42);
         let f2 = rand_factor(42);
         assert_eq!(f1, f2, "Should be deterministic");
-        assert!(f1 >= 0.1 && f1 <= 0.9, "Should be in valid range");
+        assert!((0.1..=0.9).contains(&f1), "Should be in valid range");
     }
 }

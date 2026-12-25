@@ -146,7 +146,7 @@ fn is_python_docstring_or_triple_string(node: tree_sitter::Node, source: &[u8]) 
         Ok(t) => t,
         Err(_) => return false,
     };
-    let trimmed = text.trim_start_matches(|c: char| matches!(c, 'r' | 'R' | 'f' | 'F' | 'b' | 'B' | 'u' | 'U'));
+    let trimmed = text.trim_start_matches(['r', 'R', 'f', 'F', 'b', 'B', 'u', 'U']);
     trimmed.starts_with("\"\"\"") || trimmed.starts_with("'''")
 }
 

@@ -1233,13 +1233,11 @@ mod tests {
             assert!(ann.contains_key("idempotentHint"));
             assert!(ann.contains_key("openWorldHint"));
         }
-        assert_eq!(
-            ToolRegistry::find("chronos_explore").unwrap().annotations.read_only_hint,
-            true
+        assert!(
+            ToolRegistry::find("chronos_explore").unwrap().annotations.read_only_hint
         );
-        assert_eq!(
-            ToolRegistry::find("chronos_edit_symbol").unwrap().annotations.destructive_hint,
-            true
+        assert!(
+            ToolRegistry::find("chronos_edit_symbol").unwrap().annotations.destructive_hint
         );
     }
 

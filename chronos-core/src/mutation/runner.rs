@@ -19,7 +19,7 @@ use tracing::{debug, info, warn};
 /// line mutants are evaluated concurrently against the shared compiled artifact by passing
 /// `CHRONOS_MUTANT_ID=<mutant.id>` per test process.
 pub async fn run_super_mutant_parallel(
-    mutants: &mut Vec<Mutant>,
+    mutants: &mut [Mutant],
     source_file: &Path,
     test_files: &[&str],
     config: &WatchdogConfig,
@@ -101,7 +101,7 @@ pub async fn run_super_mutant_parallel(
 /// so tests can run concurrently without file-lock conflicts.
 /// Concurrency is bounded by `config.max_concurrency` to prevent OOM.
 pub async fn run_mutants_parallel(
-    mutants: &mut Vec<Mutant>,
+    mutants: &mut [Mutant],
     source_file: &Path,
     test_files: &[&str],
     config: &WatchdogConfig,
@@ -201,7 +201,7 @@ pub async fn run_mutants_parallel(
 
 /// Fallback: sequential runner (kept for compatibility & debugging)
 pub async fn run_mutants_sequential(
-    mutants: &mut Vec<Mutant>,
+    mutants: &mut [Mutant],
     source_file: &Path,
     test_files: &[&str],
     config: &WatchdogConfig,

@@ -281,7 +281,7 @@ mod tests {
         .await
         .unwrap();
         let meta = after_break.meta.expect("breaking change must populate _meta");
-        assert!(meta["contract_alerts"].as_array().unwrap().len() >= 1);
+        assert!(!meta["contract_alerts"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]
