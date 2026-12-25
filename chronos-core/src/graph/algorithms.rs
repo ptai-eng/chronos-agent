@@ -1,0 +1,481 @@
+//! # Graph Algorithms & Traversals for `ChronosGraph`
+//!
+//! Contains PageRank centrality, deterministic Label Propagation community detection,
+//! unified symbol path resolution, co-change partner queries, and call/test graph traversals.
+
+use petgraph::graph::NodeIndex;
+use petgraph::visit::{Bfs, EdgeRef};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use super::schema::{ChronosGraph, ChronosNode, EdgeKind, NodeId, NodeKind};
+
+/// An architectural community cluster discovered via Label Propagation over the code graph.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArchCluster {
+    pub label: String,
+    pub member_count: usize,
+    pub internal_edges: usize,
+    pub external_edges: usize,
+    pub cohesion_score: f32,
+    pub top_nodes: Vec<String>,
+    pub files: Vec<String>,
+}
+
+impl ChronosGraph {
+    /// Return co-change partners for a node (or its parent File node) discovered from Git history.
+    pub fn co_change_partners_of(&self, id: &NodeId) -> Vec<(&ChronosNode, usize)> {
+        let Some(&idx) = self.node_index.get(id) else {
+            return vec![];
+        };
+        let node_file = self.graph[idx].location.file.clone();
+        let mut results: Vec<(&ChronosNode, usize)> = Vec::new();
+        let mut seen = HashSet::new();
+
+        for check_idx in self.graph.node_indices() {
+            let n = &self.graph[check_idx];
+            if check_idx == idx || (n.kind == NodeKind::File && n.location.file == node_file) {
+                for edge in self.graph.edges_directed(check_idx, petgraph::Direction::Outgoing) {
+                    if matches!(edge.weight().kind, EdgeKind::CoChangesWith) {
+                        let target = &self.graph[edge.target()];
+                        if seen.insert(target.id.clone()) {
+                            results.push((target, edge.weight().call_site_line.unwrap_or(50)));
+                        }
+                    }
+                }
+                for edge in self.graph.edges_directed(check_idx, petgraph::Direction::Incoming) {
+                    if matches!(edge.weight().kind, EdgeKind::CoChangesWith) {
+                        let source = &self.graph[edge.source()];
+                        if seen.insert(source.id.clone()) {
+                            results.push((source, edge.weight().call_site_line.unwrap_or(50)));
+                        }
+                    }
+                }
+            }
+        }
+        results
+    }
+
+    /// Compute PageRank centrality across all CALLS edges in the graph (memoized per mutation).
+    pub fn compute_pagerank(&self, iterations: usize, damping: f64) -> HashMap<NodeId, f64> {
+        let damping_bits = damping.to_bits();
+        if let Ok(guard) = self.pagerank_cache.read() {
+            if let Some((cached_iters, cached_damping, ref cached_ranks)) = *guard {
+                if cached_iters == iterations && cached_damping == damping_bits {
+                    return cached_ranks.clone();
+                }
+            }
+        }
+
+        let n = self.graph.node_count();
+        if n == 0 {
+            return HashMap::new();
+        }
+        let init_val = 1.0 / (n as f64);
+        let mut ranks: HashMap<NodeIndex, f64> = self
+            .graph
+            .node_indices()
+            .map(|idx| (idx, init_val))
+            .collect();
+
+        let base_rank = (1.0 - damping) / (n as f64);
+
+        for _ in 0..iterations {
+            let mut next_ranks: HashMap<NodeIndex, f64> = self
+                .graph
+                .node_indices()
+                .map(|idx| (idx, base_rank))
+                .collect();
+
+            let mut dangling_sum = 0.0;
+            for idx in self.graph.node_indices() {
+                let out_targets: Vec<NodeIndex> = self
+                    .graph
+                    .edges_directed(idx, petgraph::Direction::Outgoing)
+                    .filter(|e| matches!(e.weight().kind, EdgeKind::Calls))
+                    .map(|e| e.target())
+                    .collect();
+
+                let r = *ranks.get(&idx).unwrap_or(&0.0);
+                if out_targets.is_empty() {
+                    dangling_sum += r;
+                } else {
+                    let share = damping * r / (out_targets.len() as f64);
+                    for t in out_targets {
+                        *next_ranks.entry(t).or_insert(base_rank) += share;
+                    }
+                }
+            }
+
+            let dangling_share = damping * dangling_sum / (n as f64);
+            for val in next_ranks.values_mut() {
+                *val += dangling_share;
+            }
+            ranks = next_ranks;
+        }
+
+        let computed: HashMap<NodeId, f64> = ranks
+            .into_iter()
+            .map(|(idx, score)| (self.graph[idx].id.clone(), score))
+            .collect();
+
+        if let Ok(mut guard) = self.pagerank_cache.write() {
+            *guard = Some((iterations, damping_bits, computed.clone()));
+        }
+        computed
+    }
+
+    /// Unified symbol resolution supporting exact names, `qualified_name`, `Class/method` (`name_path`),
+    /// wildcard `Class/*`, and suffix matching (`Class.method` / `mod::method`) with optional file disambiguation.
+    pub fn resolve_symbols(&self, query: &str, file_hint: Option<&str>) -> Vec<&ChronosNode> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let hint_norm = file_hint.map(|h| h.replace('\\', "/"));
+
+        // Support Serena-style slash paths (`ClassName/methodName`, `ClassName/*`, or `module/symbol`)
+        let (parent_filter, leaf_name) = if let Some((parent, leaf)) = q.rsplit_once('/') {
+            (Some(parent), leaf)
+        } else {
+            (None, q)
+        };
+
+        // Precompute `Class/*` parent nodes, Contains edges, and enclosing spans when wildcard `*` is used
+        let mut wildcard_contains_ids: HashSet<NodeId> = HashSet::new();
+        let mut wildcard_parent_spans: Vec<(&ChronosNode, String)> = Vec::new();
+        if let Some(parent) = parent_filter {
+            if leaf_name == "*" {
+                for idx in self.graph.node_indices() {
+                    let candidate = &self.graph[idx];
+                    let cand_file = candidate.location.file.to_string_lossy().replace('\\', "/");
+                    if let Some(ref hint) = hint_norm {
+                        if !cand_file.ends_with(hint) && !cand_file.contains(hint) {
+                            continue;
+                        }
+                    }
+                    let is_parent_match = candidate.name == parent
+                        || candidate.qualified_name == parent
+                        || candidate.qualified_name.ends_with(&format!("::{parent}"));
+                    if is_parent_match && candidate.kind != NodeKind::File {
+                        for edge in self.graph.edges_directed(idx, petgraph::Direction::Outgoing) {
+                            if matches!(edge.weight().kind, EdgeKind::Contains) {
+                                wildcard_contains_ids.insert(self.graph[edge.target()].id.clone());
+                            }
+                        }
+                        if candidate.kind == NodeKind::Class {
+                            wildcard_parent_spans.push((candidate, cand_file));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut scored: Vec<(u8, &ChronosNode)> = Vec::new();
+        for node in self.graph.node_weights() {
+            let file_norm = node.location.file.to_string_lossy().replace('\\', "/");
+            if let Some(ref hint) = hint_norm {
+                if !file_norm.ends_with(hint) && !file_norm.contains(hint) {
+                    continue;
+                }
+            }
+
+            let tier = if node.name == q || node.qualified_name == q {
+                0
+            } else if let Some(parent) = parent_filter {
+                if leaf_name == "*" {
+                    if node.kind == NodeKind::File {
+                        continue;
+                    }
+                    let via_contains = wildcard_contains_ids.contains(&node.id);
+                    let via_prefix = node.name.starts_with(&format!("{parent}."))
+                        || node.name.starts_with(&format!("{parent}::"))
+                        || node.qualified_name.starts_with(&format!("{parent}::"))
+                        || node.qualified_name.contains(&format!("::{parent}::"))
+                        || node.qualified_name.contains(&format!("::{parent}."));
+                    let via_span = wildcard_parent_spans.iter().any(|(p_node, p_file)| {
+                        node.id != p_node.id
+                            && &file_norm == p_file
+                            && node.location.start_line >= p_node.location.start_line
+                            && node.location.end_line <= p_node.location.end_line
+                    });
+                    if via_contains || via_prefix || via_span {
+                        1
+                    } else {
+                        continue;
+                    }
+                } else {
+                    let name_matches = node.name == leaf_name
+                        || node.name.ends_with(&format!(".{leaf_name}"))
+                        || node.name.ends_with(&format!("::{leaf_name}"));
+                    let parent_matches = node.qualified_name.contains(parent)
+                        || file_norm.contains(parent)
+                        || node.name.starts_with(&format!("{parent}."))
+                        || node.name.starts_with(&format!("{parent}::"));
+                    if name_matches && parent_matches {
+                        1
+                    } else {
+                        continue;
+                    }
+                }
+            } else if node.name.ends_with(&format!(".{q}")) || node.name.ends_with(&format!("::{q}")) {
+                2
+            } else {
+                continue;
+            };
+
+            let kind_penalty = if node.kind == NodeKind::File { 10 } else { 0 };
+            scored.push((tier + kind_penalty, node));
+        }
+
+        scored.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.location.file.cmp(&b.1.location.file))
+                .then_with(|| a.1.location.start_line.cmp(&b.1.location.start_line))
+        });
+
+        scored.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// Resolve the highest-priority single matching symbol (falling back to global search if
+    /// `file_hint` produced zero hits).
+    pub fn resolve_first_symbol(&self, query: &str, file_hint: Option<&str>) -> Option<&ChronosNode> {
+        let with_hint = self.resolve_symbols(query, file_hint);
+        if let Some(first) = with_hint.into_iter().next() {
+            return Some(first);
+        }
+        if file_hint.is_some() {
+            return self.resolve_symbols(query, None).into_iter().next();
+        }
+        None
+    }
+
+    /// Detect architectural communities (clusters) over the CALLS/CONTAINS graph
+    /// using deterministic Label Propagation initialized by file/module stem,
+    /// computing internal Cohesion and cross-cluster Coupling.
+    pub fn detect_communities(&self) -> Vec<ArchCluster> {
+        if self.graph.node_count() == 0 {
+            return vec![];
+        }
+
+        let pagerank = self.compute_pagerank(15, 0.85);
+
+        // Initialize labels from parent folder + file stem so disconnected nodes group sensibly
+        let mut labels: HashMap<NodeIndex, String> = HashMap::new();
+        for idx in self.graph.node_indices() {
+            let node = &self.graph[idx];
+            let stem = node
+                .location
+                .file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("root");
+            let parent = node
+                .location
+                .file
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let init_label = if parent.is_empty() || parent == "." || parent == "src" {
+                stem.to_string()
+            } else {
+                format!("{parent}/{stem}")
+            };
+            labels.insert(idx, init_label);
+        }
+
+        // Deterministic Label Propagation (6 iterations): strongly connected cross-file call groups merge
+        let mut indices: Vec<NodeIndex> = self.graph.node_indices().collect();
+        indices.sort_by_key(|idx| self.graph[*idx].id.0.clone());
+
+        for _ in 0..6 {
+            let mut changed = false;
+            for &idx in &indices {
+                let mut freq: HashMap<String, usize> = HashMap::new();
+                // Self-weight = 1 to stabilize file boundaries unless call coupling dominates
+                if let Some(own) = labels.get(&idx) {
+                    *freq.entry(own.clone()).or_insert(0) += 1;
+                }
+                for edge in self.graph.edges_directed(idx, petgraph::Direction::Outgoing) {
+                    if let Some(lbl) = labels.get(&edge.target()) {
+                        *freq.entry(lbl.clone()).or_insert(0) += 2;
+                    }
+                }
+                for edge in self.graph.edges_directed(idx, petgraph::Direction::Incoming) {
+                    if let Some(lbl) = labels.get(&edge.source()) {
+                        *freq.entry(lbl.clone()).or_insert(0) += 2;
+                    }
+                }
+                if let Some((best_label, _)) = freq
+                    .into_iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                {
+                    if labels.get(&idx) != Some(&best_label) {
+                        labels.insert(idx, best_label);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Group nodes by final community label
+        let mut groups: HashMap<String, Vec<NodeIndex>> = HashMap::new();
+        for (idx, lbl) in &labels {
+            groups.entry(lbl.clone()).or_default().push(*idx);
+        }
+
+        let mut clusters: Vec<ArchCluster> = Vec::new();
+        for (label, member_indices) in groups {
+            let mut internal_edges = 0usize;
+            let mut external_edges = 0usize;
+            let member_set: HashSet<NodeIndex> = member_indices.iter().copied().collect();
+
+            for &idx in &member_indices {
+                for edge in self.graph.edges_directed(idx, petgraph::Direction::Outgoing) {
+                    if member_set.contains(&edge.target()) {
+                        internal_edges += 1;
+                    } else {
+                        external_edges += 1;
+                    }
+                }
+                for edge in self.graph.edges_directed(idx, petgraph::Direction::Incoming) {
+                    if !member_set.contains(&edge.source()) {
+                        external_edges += 1;
+                    }
+                }
+            }
+
+            let total_incident = internal_edges + external_edges;
+            let cohesion = if total_incident > 0 {
+                internal_edges as f32 / total_incident as f32
+            } else {
+                1.0
+            };
+
+            let mut sorted_members = member_indices.clone();
+            sorted_members.sort_by(|a, b| {
+                let pr_a = pagerank.get(&self.graph[*a].id).copied().unwrap_or(0.0);
+                let pr_b = pagerank.get(&self.graph[*b].id).copied().unwrap_or(0.0);
+                pr_b.partial_cmp(&pr_a).unwrap_or(std::cmp::Ordering::Equal)
+            });
+
+            let top_nodes: Vec<String> = sorted_members
+                .iter()
+                .take(5)
+                .map(|&idx| self.graph[idx].name.clone())
+                .collect();
+
+            let mut files: Vec<String> = member_indices
+                .iter()
+                .map(|&idx| {
+                    self.graph[idx]
+                        .location
+                        .file
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect();
+            files.sort();
+            files.dedup();
+
+            clusters.push(ArchCluster {
+                label,
+                member_count: member_indices.len(),
+                internal_edges,
+                external_edges,
+                cohesion_score: cohesion,
+                top_nodes,
+                files,
+            });
+        }
+
+        clusters.sort_by(|a, b| {
+            b.member_count
+                .cmp(&a.member_count)
+                .then_with(|| a.label.cmp(&b.label))
+        });
+        clusters
+    }
+
+    /// Return direct callers of a given node (inbound CALLS edges).
+    pub fn callers_of(&self, id: &NodeId) -> Vec<&ChronosNode> {
+        let Some(&target_idx) = self.node_index.get(id) else {
+            return vec![];
+        };
+        self.graph
+            .edges_directed(target_idx, petgraph::Direction::Incoming)
+            .filter(|e| matches!(e.weight().kind, EdgeKind::Calls))
+            .map(|e| &self.graph[e.source()])
+            .collect()
+    }
+
+    /// Return direct callees of a given node (outbound CALLS edges).
+    pub fn callees_of(&self, id: &NodeId) -> Vec<&ChronosNode> {
+        let Some(&source_idx) = self.node_index.get(id) else {
+            return vec![];
+        };
+        self.graph
+            .edges_directed(source_idx, petgraph::Direction::Outgoing)
+            .filter(|e| matches!(e.weight().kind, EdgeKind::Calls))
+            .map(|e| &self.graph[e.target()])
+            .collect()
+    }
+
+    /// BFS reachability: all nodes reachable from `start` following outgoing edges.
+    pub fn reachable_from(&self, start: &NodeId) -> Vec<&ChronosNode> {
+        let Some(&start_idx) = self.node_index.get(start) else {
+            return vec![];
+        };
+        let mut bfs = Bfs::new(&self.graph, start_idx);
+        let mut result = vec![];
+        while let Some(idx) = bfs.next(&self.graph) {
+            if idx != start_idx {
+                result.push(&self.graph[idx]);
+            }
+        }
+        result
+    }
+
+    /// Find test cases that cover a given function (traverse TEST edges + CALLS paths).
+    /// Used by Mutation Arena to find the minimal set of tests to run.
+    pub fn find_covering_tests(&self, target: &NodeId) -> Vec<&ChronosNode> {
+        let Some(&start_idx) = self.node_index.get(target) else {
+            return vec![];
+        };
+        let mut covering_tests = vec![];
+        let mut visited = HashSet::new();
+        let mut queue = VecDeque::new();
+
+        queue.push_back(start_idx);
+        visited.insert(start_idx);
+
+        while let Some(current_idx) = queue.pop_front() {
+            let node = &self.graph[current_idx];
+            if matches!(node.kind, NodeKind::TestCase) {
+                covering_tests.push(node);
+            }
+
+            // Traverse incoming edges (who calls us, or who tests us)
+            for edge in self.graph.edges_directed(current_idx, petgraph::Direction::Incoming) {
+                let kind = &edge.weight().kind;
+                if matches!(kind, EdgeKind::Calls | EdgeKind::Tests) {
+                    let source_idx = edge.source();
+                    if visited.insert(source_idx) {
+                        queue.push_back(source_idx);
+                    }
+                }
+            }
+        }
+
+        covering_tests
+    }
+
+    /// Alias for `find_covering_tests` returning all test cases covering `target`.
+    pub fn tests_for(&self, target: &NodeId) -> Vec<&ChronosNode> {
+        self.find_covering_tests(target)
+    }
+}

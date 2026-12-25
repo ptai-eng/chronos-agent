@@ -9,12 +9,13 @@
 //! ## Design: Start Lean (Ratified Spec)
 //! Using Rust HashMap + petgraph in-memory. No embedded DB until Phase 5.
 
-
-pub mod query;
-pub mod schema;
-pub mod persistent;
-pub mod git_coupling;
 pub mod agents_md;
+pub mod algorithms;
+pub mod git_coupling;
+pub mod persistent;
+pub mod query;
+pub mod resolver;
+pub mod schema;
 
-pub use schema::{ChronosGraph, EdgeKind, NodeId, NodeKind};
 pub use persistent::GraphRepository;
+pub use schema::{ChronosGraph, EdgeKind, NodeId, NodeKind};
