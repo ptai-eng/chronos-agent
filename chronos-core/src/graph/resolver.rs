@@ -173,7 +173,7 @@ impl ChronosGraph {
         self.unresolved_call_sites = unresolved_count + parser_unresolved;
         self.pending_call_refs = still_pending;
 
-        self.propagate_loop_depths_legacy();
+        self.recompute_transitive_loop_depths_scc();
 
         // Refresh fan_in / fan_out on nodes
         let all_ids: Vec<NodeId> = self.node_index.keys().cloned().collect();
@@ -189,58 +189,5 @@ impl ChronosGraph {
 
         self.invalidate_caches();
         edges_added
-    }
-
-    fn propagate_loop_depths_legacy(&mut self) {
-        let all_ids: Vec<NodeId> = self.node_index.keys().cloned().collect();
-        for id in &all_ids {
-            if let Some(node) = self.get_node_mut(id) {
-                if node.heuristics.transitive_loop_depth < node.heuristics.loop_depth {
-                    node.heuristics.transitive_loop_depth = node.heuristics.loop_depth;
-                }
-            }
-        }
-        for _ in 0..4 {
-            let mut updates: Vec<(NodeId, u32, bool)> = Vec::new();
-            for id in &all_ids {
-                let Some(caller_node) = self.get_node(id) else {
-                    continue;
-                };
-                let own_depth = caller_node.heuristics.loop_depth;
-                let mut max_callee_trans = 0u32;
-                let mut mutual_rec = caller_node.heuristics.is_recursive;
-
-                for callee in self.callees_of(id) {
-                    if &callee.id == id {
-                        mutual_rec = true;
-                        continue;
-                    }
-                    max_callee_trans =
-                        max_callee_trans.max(callee.heuristics.transitive_loop_depth);
-                    if self.callees_of(&callee.id).iter().any(|c| &c.id == id) {
-                        mutual_rec = true;
-                    }
-                }
-                let candidate = (own_depth + max_callee_trans).min(10);
-                if candidate > caller_node.heuristics.transitive_loop_depth
-                    || mutual_rec != caller_node.heuristics.is_recursive
-                {
-                    updates.push((
-                        id.clone(),
-                        candidate.max(caller_node.heuristics.transitive_loop_depth),
-                        mutual_rec,
-                    ));
-                }
-            }
-            if updates.is_empty() {
-                break;
-            }
-            for (id, new_trans, rec) in updates {
-                if let Some(node) = self.get_node_mut(&id) {
-                    node.heuristics.transitive_loop_depth = new_trans;
-                    node.heuristics.is_recursive = rec;
-                }
-            }
-        }
     }
 }
