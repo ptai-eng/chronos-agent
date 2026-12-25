@@ -17,12 +17,14 @@
 //! - Test describe/it blocks & #[test] / def test_* (for test node linking)
 
 pub mod atomic_writer;
+pub mod complexity;
 pub mod dispatcher;
 pub mod edit;
 pub mod heuristics;
 pub mod polyglot_parser;
 pub mod py_parser;
 pub mod refactor;
+pub mod route_extractor;
 pub mod route_guard;
 pub mod rs_parser;
 pub mod symbol_editor;
