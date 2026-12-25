@@ -4,7 +4,8 @@
 //! verbatim/outline code snippet retrieval, and identifier tokenization helpers.
 
 use crate::contract::signature::extract_header_signature;
-use crate::graph::schema::{ChronosNode, NodeKind, StaticHeuristics};
+use crate::graph::algorithms::PprDirection;
+use crate::graph::schema::{ChronosNode, NodeId, NodeKind, StaticHeuristics};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -270,6 +271,103 @@ impl<'g> GraphQueryEngine<'g> {
     ) -> Option<CodeSnippetResult> {
         let matched = self.graph.resolve_first_symbol(symbol_name, file_filter)?;
         self.build_snippet_for_node(matched, include_body)
+    }
+
+    pub(super) fn fuse_bm25_with_ppr(
+        &self,
+        bm25_candidates: Vec<(f32, &'g ChronosNode)>,
+        file_filter: Option<&str>,
+        cap: usize,
+    ) -> Vec<(f32, &'g ChronosNode)> {
+        if bm25_candidates.is_empty() {
+            return Vec::new();
+        }
+
+        let mut best_bm25: HashMap<NodeId, (f32, &'g ChronosNode)> = HashMap::new();
+        for (score, node) in bm25_candidates {
+            best_bm25
+                .entry(node.id.clone())
+                .and_modify(|existing| {
+                    if score > existing.0 {
+                        existing.0 = score;
+                    }
+                })
+                .or_insert((score, node));
+        }
+
+        let mut ranked_seeds: Vec<(f32, &'g ChronosNode)> = best_bm25.values().copied().collect();
+        ranked_seeds.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.name.cmp(&b.1.name))
+        });
+
+        let seeds: Vec<(NodeId, f64)> = ranked_seeds
+            .iter()
+            .take(8)
+            .map(|(score, node)| (node.id.clone(), (*score as f64).max(1e-6)))
+            .collect();
+
+        let ppr =
+            self.graph
+                .compute_personalized_pagerank(&seeds, PprDirection::Bidirectional, 15, 0.85);
+        let max_ppr = ppr.values().copied().fold(0.0_f64, f64::max);
+        if max_ppr <= 0.0 {
+            ranked_seeds.truncate(cap);
+            return ranked_seeds;
+        }
+
+        const PPR_FUSION_WEIGHT: f32 = 55.0;
+        const PPR_NEIGHBOR_THRESHOLD: f64 = 0.05;
+
+        let file_regex = file_filter.and_then(|pat| Regex::new(pat).ok());
+
+        let mut fused: Vec<(f32, &'g ChronosNode)> = best_bm25
+            .values()
+            .map(|&(score, node)| {
+                let norm_ppr = (ppr.get(&node.id).copied().unwrap_or(0.0) / max_ppr) as f32;
+                (score + norm_ppr * PPR_FUSION_WEIGHT, node)
+            })
+            .collect();
+
+        // Expand high-PPR subsystem neighbors connected to the BM25 seeds without exceeding cap.
+        for node in self.graph.all_nodes() {
+            if node.kind == NodeKind::File || best_bm25.contains_key(&node.id) {
+                continue;
+            }
+            if let Some(fp) = file_filter {
+                let file_str = node.location.file.to_string_lossy().replace('\\', "/");
+                let matched = file_regex
+                    .as_ref()
+                    .map(|re| re.is_match(&file_str))
+                    .unwrap_or_else(|| file_str.contains(fp));
+                if !matched {
+                    continue;
+                }
+            }
+            let norm_ppr = ppr.get(&node.id).copied().unwrap_or(0.0) / max_ppr;
+            if norm_ppr < PPR_NEIGHBOR_THRESHOLD {
+                continue;
+            }
+            let kind_base = match node.kind {
+                NodeKind::Function => 10.0,
+                NodeKind::ApiRoute => 8.0,
+                NodeKind::Class => 5.0,
+                NodeKind::TestCase => 3.0,
+                NodeKind::TypeDefinition => 2.0,
+                NodeKind::File => 0.0,
+            };
+            fused.push((kind_base + (norm_ppr as f32) * PPR_FUSION_WEIGHT, node));
+        }
+
+        fused.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.1.name.cmp(&b.1.name))
+                .then_with(|| a.1.location.file.cmp(&b.1.location.file))
+        });
+        fused.truncate(cap);
+        fused
     }
 
     pub(super) fn build_snippet_for_node(

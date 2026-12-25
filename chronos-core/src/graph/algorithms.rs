@@ -10,6 +10,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::schema::{ChronosGraph, ChronosNode, EdgeKind, NodeId, NodeKind};
 
+/// Traversal mode for Personalized PageRank (`compute_personalized_pagerank`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PprDirection {
+    /// Walk `Calls`, `Contains`, and `Tests` edges in both directions for local context discovery.
+    Bidirectional,
+    /// Walk incoming `Calls` (callee -> caller, weight `1.0`) plus undirected `CoChangesWith`
+    /// (`0.35 * confidence`) for upstream blast-radius propagation.
+    Reverse,
+}
+
 /// An architectural community cluster discovered via Label Propagation over the code graph.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArchCluster {
@@ -57,6 +67,9 @@ impl ChronosGraph {
     }
 
     /// Compute PageRank centrality across all CALLS edges in the graph (memoized per mutation).
+    ///
+    /// Uses flat `Vec<f64>` buffers indexed by `NodeIndex::index()` with precomputed adjacency
+    /// lists so power iterations perform zero heap allocations.
     pub fn compute_pagerank(&self, iterations: usize, damping: f64) -> HashMap<NodeId, f64> {
         let damping_bits = damping.to_bits();
         if let Ok(guard) = self.pagerank_cache.read() {
@@ -71,58 +84,168 @@ impl ChronosGraph {
         if n == 0 {
             return HashMap::new();
         }
-        let init_val = 1.0 / (n as f64);
-        let mut ranks: HashMap<NodeIndex, f64> = self
-            .graph
-            .node_indices()
-            .map(|idx| (idx, init_val))
-            .collect();
 
+        let mut out_adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for idx in self.graph.node_indices() {
+            out_adj[idx.index()] = self
+                .graph
+                .edges_directed(idx, petgraph::Direction::Outgoing)
+                .filter(|e| matches!(e.weight().kind, EdgeKind::Calls))
+                .map(|e| e.target().index())
+                .collect();
+        }
+
+        let init_val = 1.0 / (n as f64);
         let base_rank = (1.0 - damping) / (n as f64);
+        let mut ranks = vec![init_val; n];
+        let mut next_ranks = vec![0.0_f64; n];
 
         for _ in 0..iterations {
-            let mut next_ranks: HashMap<NodeIndex, f64> = self
-                .graph
-                .node_indices()
-                .map(|idx| (idx, base_rank))
-                .collect();
+            next_ranks.fill(base_rank);
+            let mut dangling_sum = 0.0_f64;
 
-            let mut dangling_sum = 0.0;
-            for idx in self.graph.node_indices() {
-                let out_targets: Vec<NodeIndex> = self
-                    .graph
-                    .edges_directed(idx, petgraph::Direction::Outgoing)
-                    .filter(|e| matches!(e.weight().kind, EdgeKind::Calls))
-                    .map(|e| e.target())
-                    .collect();
-
-                let r = *ranks.get(&idx).unwrap_or(&0.0);
-                if out_targets.is_empty() {
+            for (u, targets) in out_adj.iter().enumerate() {
+                let r = ranks[u];
+                if targets.is_empty() {
                     dangling_sum += r;
                 } else {
-                    let share = damping * r / (out_targets.len() as f64);
-                    for t in out_targets {
-                        *next_ranks.entry(t).or_insert(base_rank) += share;
+                    let share = damping * r / (targets.len() as f64);
+                    for &t in targets {
+                        next_ranks[t] += share;
                     }
                 }
             }
 
             let dangling_share = damping * dangling_sum / (n as f64);
-            for val in next_ranks.values_mut() {
+            for val in &mut next_ranks {
                 *val += dangling_share;
             }
-            ranks = next_ranks;
+            std::mem::swap(&mut ranks, &mut next_ranks);
         }
 
-        let computed: HashMap<NodeId, f64> = ranks
-            .into_iter()
-            .map(|(idx, score)| (self.graph[idx].id.clone(), score))
+        let computed: HashMap<NodeId, f64> = self
+            .graph
+            .node_indices()
+            .map(|idx| (self.graph[idx].id.clone(), ranks[idx.index()]))
             .collect();
 
         if let Ok(mut guard) = self.pagerank_cache.write() {
             *guard = Some((iterations, damping_bits, computed.clone()));
         }
         computed
+    }
+
+    /// Compute Personalized PageRank (PPR) biased toward a weighted set of `seeds`.
+    ///
+    /// Positive seed weights for nodes present in the graph are normalized to sum to `1.0`.
+    /// Dangling-node probability mass is redistributed strictly back into the seed teleportation
+    /// vector so `sum_i p_i ≈ 1.0` holds regardless of sinks or disconnected components.
+    pub fn compute_personalized_pagerank(
+        &self,
+        seeds: &[(NodeId, f64)],
+        direction: PprDirection,
+        iterations: usize,
+        damping: f64,
+    ) -> HashMap<NodeId, f64> {
+        let n = self.graph.node_count();
+        if n == 0 || seeds.is_empty() {
+            return HashMap::new();
+        }
+
+        let mut seed_vec = vec![0.0_f64; n];
+        let mut seed_total = 0.0_f64;
+        for (node_id, weight) in seeds {
+            if !weight.is_finite() || *weight <= 0.0 {
+                continue;
+            }
+            if let Some(&idx) = self.node_index.get(node_id) {
+                seed_vec[idx.index()] += *weight;
+                seed_total += *weight;
+            }
+        }
+        if seed_total <= 0.0 {
+            return HashMap::new();
+        }
+        for val in &mut seed_vec {
+            *val /= seed_total;
+        }
+
+        let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        let mut out_weight_sum = vec![0.0_f64; n];
+
+        for edge in self.graph.edge_references() {
+            let u = edge.source().index();
+            let v = edge.target().index();
+            match direction {
+                PprDirection::Bidirectional => {
+                    if matches!(
+                        edge.weight().kind,
+                        EdgeKind::Calls | EdgeKind::Contains | EdgeKind::Tests
+                    ) {
+                        adj[u].push((v, 1.0));
+                        out_weight_sum[u] += 1.0;
+                        adj[v].push((u, 1.0));
+                        out_weight_sum[v] += 1.0;
+                    }
+                }
+                PprDirection::Reverse => match edge.weight().kind {
+                    EdgeKind::Calls => {
+                        // Incoming CALLS: propagate from callee (v) to caller (u).
+                        adj[v].push((u, 1.0));
+                        out_weight_sum[v] += 1.0;
+                    }
+                    EdgeKind::CoChangesWith => {
+                        let conf =
+                            (edge.weight().call_site_line.unwrap_or(50).min(100) as f64) / 100.0;
+                        let w = 0.35 * conf;
+                        if w > 0.0 {
+                            adj[u].push((v, w));
+                            out_weight_sum[u] += w;
+                            adj[v].push((u, w));
+                            out_weight_sum[v] += w;
+                        }
+                    }
+                    _ => {}
+                },
+            }
+        }
+
+        let mut ranks = seed_vec.clone();
+        let mut next_ranks = vec![0.0_f64; n];
+
+        for _ in 0..iterations {
+            next_ranks.fill(0.0);
+            let mut dangling_sum = 0.0_f64;
+
+            for (u, neighbors) in adj.iter().enumerate() {
+                let r = ranks[u];
+                if r == 0.0 {
+                    continue;
+                }
+                let w_sum = out_weight_sum[u];
+                if neighbors.is_empty() || w_sum <= 0.0 {
+                    dangling_sum += r;
+                } else {
+                    let factor = damping * r / w_sum;
+                    for &(v, w) in neighbors {
+                        next_ranks[v] += factor * w;
+                    }
+                }
+            }
+
+            let teleport_scale = (1.0 - damping) + damping * dangling_sum;
+            for (val, &s) in next_ranks.iter_mut().zip(seed_vec.iter()) {
+                if s > 0.0 {
+                    *val += teleport_scale * s;
+                }
+            }
+            std::mem::swap(&mut ranks, &mut next_ranks);
+        }
+
+        self.graph
+            .node_indices()
+            .map(|idx| (self.graph[idx].id.clone(), ranks[idx.index()]))
+            .collect()
     }
 
     /// Unified symbol resolution supporting exact names, `qualified_name`, `Class/method` (`name_path`),

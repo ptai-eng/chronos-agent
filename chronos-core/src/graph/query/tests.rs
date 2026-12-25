@@ -180,3 +180,210 @@ fn test_multi_query_explore_with_inline_blast_radius() {
         "Batch query 'gamma' must also be explored in one round-trip"
     );
 }
+
+#[test]
+fn test_flat_pagerank_mass_conservation_and_hub_ranking() {
+    let mut graph = ChronosGraph::new();
+    let hub = make_fn_node("src/core.rs", "centralHub");
+    let hub_id = hub.id.clone();
+    graph.add_node(hub);
+
+    let mut leaf_ids = Vec::new();
+    for i in 0..5 {
+        let leaf = make_fn_node("src/leaf.rs", &format!("caller_{i}"));
+        let id = leaf.id.clone();
+        graph.add_node(leaf);
+        graph
+            .add_edge(&id, &hub_id, ChronosEdge::new(EdgeKind::Calls))
+            .unwrap();
+        leaf_ids.push(id);
+    }
+    // Add an isolated sink node to verify dangling-node redistribution
+    let isolated = make_fn_node("src/iso.rs", "isolatedSink");
+    let iso_id = isolated.id.clone();
+    graph.add_node(isolated);
+
+    let pr = graph.compute_pagerank(20, 0.85);
+    let total_mass: f64 = pr.values().sum();
+    assert!(
+        (total_mass - 1.0).abs() < 1e-6,
+        "PageRank mass must sum to 1.0, got {total_mass}"
+    );
+    assert!(
+        pr[&hub_id] > pr[&leaf_ids[0]] && pr[&hub_id] > pr[&iso_id],
+        "High fan-in hub must outrank leaves and isolated sinks"
+    );
+}
+
+#[test]
+fn test_ppr_invariants_mass_locality_determinism_and_empty_seeds() {
+    use crate::graph::algorithms::PprDirection;
+
+    let mut graph = ChronosGraph::new();
+    let seed = make_fn_node("src/billing.rs", "reconcileInvoice");
+    let neighbor = make_fn_node("src/billing.rs", "settleLedger");
+    let distant = make_fn_node("src/billing.rs", "archiveStatement");
+    let seed_id = seed.id.clone();
+    let neighbor_id = neighbor.id.clone();
+    let distant_id = distant.id.clone();
+    graph.add_node(seed);
+    graph.add_node(neighbor);
+    graph.add_node(distant);
+    graph
+        .add_edge(&seed_id, &neighbor_id, ChronosEdge::new(EdgeKind::Calls))
+        .unwrap();
+    graph
+        .add_edge(&neighbor_id, &distant_id, ChronosEdge::new(EdgeKind::Calls))
+        .unwrap();
+
+    // Unrelated high-degree global hub (10 incoming callers)
+    let hub = make_fn_node("src/common.rs", "globalUtilityHub");
+    let hub_id = hub.id.clone();
+    graph.add_node(hub);
+    for i in 0..10 {
+        let c = make_fn_node("src/misc.rs", &format!("miscCaller_{i}"));
+        let cid = c.id.clone();
+        graph.add_node(c);
+        graph
+            .add_edge(&cid, &hub_id, ChronosEdge::new(EdgeKind::Calls))
+            .unwrap();
+    }
+
+    // Empty / missing / non-positive seeds return empty map
+    assert!(graph
+        .compute_personalized_pagerank(&[], PprDirection::Bidirectional, 20, 0.85)
+        .is_empty());
+    let missing = NodeId::new("src/none.rs", "ghost", &NodeKind::Function);
+    assert!(graph
+        .compute_personalized_pagerank(&[(missing, 1.0)], PprDirection::Bidirectional, 20, 0.85)
+        .is_empty());
+    assert!(graph
+        .compute_personalized_pagerank(
+            &[(seed_id.clone(), 0.0), (seed_id.clone(), -2.0)],
+            PprDirection::Bidirectional,
+            20,
+            0.85
+        )
+        .is_empty());
+
+    let ppr1 = graph.compute_personalized_pagerank(
+        &[(seed_id.clone(), 3.0)],
+        PprDirection::Bidirectional,
+        20,
+        0.85,
+    );
+    let ppr2 = graph.compute_personalized_pagerank(
+        &[(seed_id.clone(), 3.0)],
+        PprDirection::Bidirectional,
+        20,
+        0.85,
+    );
+    assert_eq!(ppr1, ppr2, "PPR must be deterministic across calls");
+
+    let sum_bi: f64 = ppr1.values().sum();
+    assert!(
+        (sum_bi - 1.0).abs() < 1e-5,
+        "Bidirectional PPR must conserve mass (~1.0), got {sum_bi}"
+    );
+    assert!(
+        ppr1[&neighbor_id] > ppr1[&hub_id] && ppr1[&neighbor_id] > ppr1[&distant_id],
+        "1-hop local neighbor ({}) must outrank unrelated global hub ({}) and 2-hop node ({})",
+        ppr1[&neighbor_id],
+        ppr1[&hub_id],
+        ppr1[&distant_id]
+    );
+    assert_eq!(
+        ppr1[&hub_id], 0.0,
+        "Disconnected global hub must receive zero PPR mass"
+    );
+
+    // Reverse PPR: callee -> caller (weight 1.0) dominates CoChangesWith (0.35 * confidence)
+    let co_partner = make_fn_node("src/billing_cfg.rs", "invoiceConfig");
+    let co_id = co_partner.id.clone();
+    graph.add_node(co_partner);
+    graph
+        .add_edge(
+            &distant_id,
+            &co_id,
+            ChronosEdge {
+                kind: EdgeKind::CoChangesWith,
+                call_site_line: Some(80),
+                call_site_lines: Vec::new(),
+                call_loop_depth: 0,
+                coverage_traced: false,
+            },
+        )
+        .unwrap();
+
+    let rev = graph.compute_personalized_pagerank(
+        &[(distant_id.clone(), 1.0)],
+        PprDirection::Reverse,
+        20,
+        0.85,
+    );
+    let sum_rev: f64 = rev.values().sum();
+    assert!(
+        (sum_rev - 1.0).abs() < 1e-5,
+        "Reverse PPR must conserve mass (~1.0), got {sum_rev}"
+    );
+    assert!(
+        rev[&neighbor_id] > rev[&co_id] && rev[&co_id] > 0.0,
+        "Reverse Calls caller ({}) must dominate CoChangesWith partner ({}) while both surface",
+        rev[&neighbor_id],
+        rev[&co_id]
+    );
+    assert!(
+        rev[&seed_id] > 0.0,
+        "Reverse PPR must propagate 2 hops upstream from distant -> neighbor -> seed"
+    );
+}
+
+#[test]
+fn test_explore_graph_ranks_ppr_subsystem_neighbor_ahead_of_global_hub() {
+    let mut graph = ChronosGraph::new();
+
+    // Subsystem A: target invoice function + directly connected subsystem neighbor
+    let seed = make_fn_node("src/billing.rs", "processInvoicePayment");
+    let neighbor = make_fn_node("src/billing.rs", "processLedgerEntry");
+    let seed_id = seed.id.clone();
+    let neighbor_id = neighbor.id.clone();
+    graph.add_node(seed);
+    graph.add_node(neighbor);
+    graph
+        .add_edge(&seed_id, &neighbor_id, ChronosEdge::new(EdgeKind::Calls))
+        .unwrap();
+
+    // Unrelated Subsystem B: high-degree global hub that shares a generic token ("process")
+    let hub = make_fn_node("src/shared.rs", "processSharedEvent");
+    let hub_id = hub.id.clone();
+    graph.add_node(hub);
+    for i in 0..12 {
+        let caller = make_fn_node("src/other.rs", &format!("dispatchEvent_{i}"));
+        let cid = caller.id.clone();
+        graph.add_node(caller);
+        graph
+            .add_edge(&cid, &hub_id, ChronosEdge::new(EdgeKind::Calls))
+            .unwrap();
+    }
+
+    let qe = GraphQueryEngine::new(&graph);
+    let resp = qe.explore_graph("process invoice", None, 3);
+    let names: Vec<&str> = resp
+        .bundles
+        .iter()
+        .map(|b| b.snippet.name.as_str())
+        .collect();
+
+    assert_eq!(names[0], "processInvoicePayment");
+    let pos_neighbor = names
+        .iter()
+        .position(|&n| n == "processLedgerEntry")
+        .expect("PPR-connected subsystem neighbor must be returned");
+    if let Some(pos_hub) = names.iter().position(|&n| n == "processSharedEvent") {
+        assert!(
+            pos_neighbor < pos_hub,
+            "PPR-connected subsystem neighbor must rank ahead of unrelated global hub; got {:?}",
+            names
+        );
+    }
+}

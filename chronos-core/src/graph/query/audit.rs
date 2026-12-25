@@ -85,68 +85,68 @@ impl<'g> GraphQueryEngine<'g> {
                 && curr_node.kind == NodeKind::Function
                 && (curr_node.heuristics.fan_out > 0 || depth > 0);
 
-            if is_api_route || is_cli_cmd || is_test_case || is_root_fn {
-                if seen_surfaces.insert(curr_id.clone()) {
-                    let mut call_chain = chain_rev.clone();
-                    call_chain.reverse();
-                    let surface_kind = if is_api_route {
-                        "ApiRoute"
-                    } else if is_cli_cmd {
-                        "CliCommand"
-                    } else if is_test_case {
-                        "TestCase"
-                    } else {
-                        "RootEntrypoint"
-                    };
+            if (is_api_route || is_cli_cmd || is_test_case || is_root_fn)
+                && seen_surfaces.insert(curr_id.clone())
+            {
+                let mut call_chain = chain_rev.clone();
+                call_chain.reverse();
+                let surface_kind = if is_api_route {
+                    "ApiRoute"
+                } else if is_cli_cmd {
+                    "CliCommand"
+                } else if is_test_case {
+                    "TestCase"
+                } else {
+                    "RootEntrypoint"
+                };
 
-                    let suggested_verification = match surface_kind {
-                        "ApiRoute" => format!(
-                            "Send live HTTP/RPC request to '{}' ({}:{}) — reaches '{}' in {} hop(s): {}",
-                            curr_node.name,
-                            file_norm,
-                            curr_node.location.start_line,
-                            target_node.name,
-                            depth,
-                            call_chain.join(" -> ")
-                        ),
-                        "CliCommand" => format!(
-                            "Invoke CLI/Binary entrypoint '{}' ({}:{}) — reaches '{}' in {} hop(s): {}",
-                            curr_node.name,
-                            file_norm,
-                            curr_node.location.start_line,
-                            target_node.name,
-                            depth,
-                            call_chain.join(" -> ")
-                        ),
-                        "TestCase" => format!(
-                            "Execute covering test '{}' ({}:{}) — exercises '{}' in {} hop(s)",
-                            curr_node.name,
-                            file_norm,
-                            curr_node.location.start_line,
-                            target_node.name,
-                            depth
-                        ),
-                        _ => format!(
-                            "Trigger root entrypoint '{}' ({}:{}) — reaches '{}' in {} hop(s): {}",
-                            curr_node.name,
-                            file_norm,
-                            curr_node.location.start_line,
-                            target_node.name,
-                            depth,
-                            call_chain.join(" -> ")
-                        ),
-                    };
+                let suggested_verification = match surface_kind {
+                    "ApiRoute" => format!(
+                        "Send live HTTP/RPC request to '{}' ({}:{}) — reaches '{}' in {} hop(s): {}",
+                        curr_node.name,
+                        file_norm,
+                        curr_node.location.start_line,
+                        target_node.name,
+                        depth,
+                        call_chain.join(" -> ")
+                    ),
+                    "CliCommand" => format!(
+                        "Invoke CLI/Binary entrypoint '{}' ({}:{}) — reaches '{}' in {} hop(s): {}",
+                        curr_node.name,
+                        file_norm,
+                        curr_node.location.start_line,
+                        target_node.name,
+                        depth,
+                        call_chain.join(" -> ")
+                    ),
+                    "TestCase" => format!(
+                        "Execute covering test '{}' ({}:{}) — exercises '{}' in {} hop(s)",
+                        curr_node.name,
+                        file_norm,
+                        curr_node.location.start_line,
+                        target_node.name,
+                        depth
+                    ),
+                    _ => format!(
+                        "Trigger root entrypoint '{}' ({}:{}) — reaches '{}' in {} hop(s): {}",
+                        curr_node.name,
+                        file_norm,
+                        curr_node.location.start_line,
+                        target_node.name,
+                        depth,
+                        call_chain.join(" -> ")
+                    ),
+                };
 
-                    surfaces.push(VerificationSurface {
-                        surface_kind: surface_kind.to_string(),
-                        name: curr_node.name.clone(),
-                        file: file_norm,
-                        line: curr_node.location.start_line,
-                        hop_distance: depth,
-                        call_chain,
-                        suggested_verification,
-                    });
-                }
+                surfaces.push(VerificationSurface {
+                    surface_kind: surface_kind.to_string(),
+                    name: curr_node.name.clone(),
+                    file: file_norm,
+                    line: curr_node.location.start_line,
+                    hop_distance: depth,
+                    call_chain,
+                    suggested_verification,
+                });
             }
 
             if depth >= max_depth {

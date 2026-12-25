@@ -109,7 +109,7 @@ impl<'g> GraphQueryEngine<'g> {
             .all_nodes()
             .into_iter()
             .filter(|n| {
-                normalized_prefix.as_ref().map_or(true, |pref| {
+                normalized_prefix.as_ref().is_none_or(|pref| {
                     n.location
                         .file
                         .to_string_lossy()
@@ -264,8 +264,12 @@ impl<'g> GraphQueryEngine<'g> {
         let impact_analyzer = ImpactAnalyzer::new(self.graph);
 
         let mut total_matches = 0usize;
-        let mut selected: Vec<(f32, &ChronosNode)> = Vec::new();
-        let mut seen_ids = HashSet::new();
+        let mut direct_selected: Vec<(f32, &ChronosNode)> = Vec::new();
+        let mut bm25_pool: Vec<(f32, &ChronosNode)> = Vec::new();
+        let mut has_keyword_query = false;
+        let mut seen_direct = HashSet::new();
+
+        let bm25_limit = (cap * 4).max(12);
 
         for q in &raw_queries {
             // 1. Direct/wildcard name_path resolution (`ClassName/*`, `ClassName/method`)
@@ -275,19 +279,23 @@ impl<'g> GraphQueryEngine<'g> {
                     .resolve_symbols(q, opts.file_filter.as_deref());
                 total_matches += direct_hits.len();
                 for node in direct_hits {
-                    if node.kind == NodeKind::File || !seen_ids.insert(node.id.clone()) {
+                    if node.kind == NodeKind::File || !seen_direct.insert(node.id.clone()) {
                         continue;
                     }
                     let pr = pagerank.get(&node.id).copied().unwrap_or(0.0);
-                    selected.push(((100.0 + pr * 25.0) as f32, node));
-                    if selected.len() >= cap {
+                    direct_selected.push(((100.0 + pr * 25.0) as f32, node));
+                    if direct_selected.len() >= cap {
                         break;
                     }
                 }
-                if selected.len() >= cap {
+                if direct_selected.len() >= cap {
                     break;
                 }
                 continue;
+            }
+
+            if !q.is_empty() {
+                has_keyword_query = true;
             }
 
             // 2. Standard BM25 + name_pattern fallback
@@ -298,7 +306,7 @@ impl<'g> GraphQueryEngine<'g> {
                     Some(q.clone())
                 },
                 file_pattern: opts.file_filter.clone(),
-                limit: cap * 2,
+                limit: bm25_limit,
                 ..Default::default()
             });
 
@@ -306,7 +314,7 @@ impl<'g> GraphQueryEngine<'g> {
                 search_res = self.search_graph(&GraphSearchRequest {
                     name_pattern: Some(q.clone()),
                     file_pattern: opts.file_filter.clone(),
-                    limit: cap * 2,
+                    limit: bm25_limit,
                     ..Default::default()
                 });
             }
@@ -318,48 +326,59 @@ impl<'g> GraphQueryEngine<'g> {
                     .graph
                     .resolve_first_symbol(&hit.node.name, Some(&hit.node.file))
                 {
-                    if seen_ids.insert(node.id.clone()) {
-                        selected.push((hit.score, node));
-                        if selected.len() >= cap {
-                            break;
-                        }
-                    }
+                    bm25_pool.push((hit.score, node));
                 }
             }
+        }
 
-            // If depth > 1 and a Class node was selected, expand its immediate children (`Class/*`)
-            if opts.depth > 1 && selected.len() < cap {
-                let class_names: Vec<(String, String)> = selected
-                    .iter()
-                    .filter(|(_, n)| n.kind == NodeKind::Class)
-                    .map(|(_, n)| {
-                        (
-                            n.name.clone(),
-                            n.location.file.to_string_lossy().replace('\\', "/"),
-                        )
-                    })
-                    .collect();
-                for (cname, cfile) in class_names {
-                    let children = self
-                        .graph
-                        .resolve_symbols(&format!("{cname}/*"), Some(&cfile));
-                    for child in children {
-                        if seen_ids.insert(child.id.clone()) {
-                            let pr = pagerank.get(&child.id).copied().unwrap_or(0.0);
-                            selected.push(((50.0 + pr * 25.0) as f32, child));
-                            if selected.len() >= cap {
-                                break;
-                            }
-                        }
-                    }
+        let mut selected: Vec<(f32, &ChronosNode)> = direct_selected;
+        let mut seen_ids: HashSet<_> = selected.iter().map(|(_, n)| n.id.clone()).collect();
+
+        if selected.len() < cap && !bm25_pool.is_empty() {
+            let remaining = cap - selected.len();
+            let ranked_bm25 = if has_keyword_query {
+                self.fuse_bm25_with_ppr(bm25_pool, opts.file_filter.as_deref(), remaining + selected.len())
+            } else {
+                bm25_pool
+            };
+            for (score, node) in ranked_bm25 {
+                if seen_ids.insert(node.id.clone()) {
+                    selected.push((score, node));
                     if selected.len() >= cap {
                         break;
                     }
                 }
             }
+        }
 
-            if selected.len() >= cap {
-                break;
+        // If depth > 1 and a Class node was selected, expand its immediate children (`Class/*`)
+        if opts.depth > 1 && selected.len() < cap {
+            let class_names: Vec<(String, String)> = selected
+                .iter()
+                .filter(|(_, n)| n.kind == NodeKind::Class)
+                .map(|(_, n)| {
+                    (
+                        n.name.clone(),
+                        n.location.file.to_string_lossy().replace('\\', "/"),
+                    )
+                })
+                .collect();
+            for (cname, cfile) in class_names {
+                let children = self
+                    .graph
+                    .resolve_symbols(&format!("{cname}/*"), Some(&cfile));
+                for child in children {
+                    if seen_ids.insert(child.id.clone()) {
+                        let pr = pagerank.get(&child.id).copied().unwrap_or(0.0);
+                        selected.push(((50.0 + pr * 25.0) as f32, child));
+                        if selected.len() >= cap {
+                            break;
+                        }
+                    }
+                }
+                if selected.len() >= cap {
+                    break;
+                }
             }
         }
 

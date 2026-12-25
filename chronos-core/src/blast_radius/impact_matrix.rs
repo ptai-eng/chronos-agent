@@ -7,15 +7,18 @@
 //! - 🟡 Zone 2 HIGH: Transitive callers through hot-path functions  
 //! - 🟠 Zone 3 MEDIUM: Performance-sensitive paths that may be affected
 
+use crate::graph::algorithms::PprDirection;
 use crate::graph::query::{GraphQueryEngine, VerificationSurface};
 use crate::graph::schema::{ChronosGraph, ChronosNode, NodeId, NodeKind};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Weight constants for impact score calculation
 const W1_CALL_DEPTH: f32 = 0.4;
 const W2_TELEMETRY_HOTNESS: f32 = 0.4;
 const W3_CONTRACT_SEVERITY: f32 = 0.2;
+const MAX_BLAST_DEPTH: usize = 5;
+const TRANSITIVE_DEPTH_DECAY: f32 = 0.72;
 
 /// Risk zone classification
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -208,6 +211,13 @@ impl BlastRadiusReport {
     }
 }
 
+struct MultiHopCallers<'g> {
+    direct: Vec<&'g ChronosNode>,
+    transitive: Vec<(&'g ChronosNode, usize)>,
+    routes: Vec<String>,
+    seen: HashSet<String>,
+}
+
 /// The impact analysis engine
 pub struct ImpactAnalyzer<'g> {
     graph: &'g ChronosGraph,
@@ -222,6 +232,41 @@ impl<'g> ImpactAnalyzer<'g> {
         CoverageReport::from_graph(self.graph)
     }
 
+    fn collect_multihop_callers(&self, seeds: &[&NodeId]) -> MultiHopCallers<'g> {
+        let mut seen: HashSet<String> = seeds.iter().map(|id| id.to_string()).collect();
+        let mut seen_routes: HashSet<String> = HashSet::new();
+        let mut routes: Vec<String> = Vec::new();
+        let mut queue: VecDeque<(NodeId, usize)> =
+            seeds.iter().map(|&id| (id.clone(), 0usize)).collect();
+        let mut direct: Vec<&'g ChronosNode> = Vec::new();
+        let mut transitive: Vec<(&'g ChronosNode, usize)> = Vec::new();
+
+        while let Some((curr_id, depth)) = queue.pop_front() {
+            if depth >= MAX_BLAST_DEPTH {
+                continue;
+            }
+            let next_depth = depth + 1;
+            for caller in self.graph.callers_of(&curr_id) {
+                if !seen.insert(caller.id.to_string()) {
+                    continue;
+                }
+                if matches!(caller.kind, NodeKind::ApiRoute)
+                    && seen_routes.insert(caller.name.clone())
+                {
+                    routes.push(caller.name.clone());
+                }
+                if next_depth == 1 {
+                    direct.push(caller);
+                } else {
+                    transitive.push((caller, next_depth));
+                }
+                queue.push_back((caller.id.clone(), next_depth));
+            }
+        }
+
+        MultiHopCallers { direct, transitive, routes, seen }
+    }
+
     /// Analyze the blast radius of changing a specific node.
     pub fn analyze(&self, changed_node_id: &NodeId, contract_breaking: bool) -> BlastRadiusReport {
         let changed_node = match self.graph.get_node(changed_node_id) {
@@ -230,219 +275,183 @@ impl<'g> ImpactAnalyzer<'g> {
         };
 
         let mut affected_nodes: Vec<AffectedNode> = vec![];
-        let mut affected_routes: Vec<String> = vec![];
         let mut hot_path_affected = false;
 
-        // Compute structural PageRank centrality across the graph
         let pagerank_map = self.graph.compute_pagerank(20, 0.85);
         let pagerank_score = pagerank_map.get(changed_node_id).copied().unwrap_or(0.0);
+        let reverse_ppr = self.graph.compute_personalized_pagerank(
+            &[(changed_node_id.clone(), 1.0)],
+            PprDirection::Reverse,
+            20,
+            0.85,
+        );
 
-        // Zone 1: Direct callers (most immediate impact)
-        let direct_callers = self.graph.callers_of(changed_node_id);
+        let MultiHopCallers {
+            direct: direct_callers,
+            transitive: transitive_callers,
+            routes: affected_routes,
+            mut seen,
+        } = self.collect_multihop_callers(&[changed_node_id]);
+
+        let max_caller_ppr = direct_callers
+            .iter()
+            .map(|n| reverse_ppr.get(&n.id).copied().unwrap_or(0.0))
+            .chain(
+                transitive_callers
+                    .iter()
+                    .map(|(n, _)| reverse_ppr.get(&n.id).copied().unwrap_or(0.0)),
+            )
+            .fold(0.0_f64, f64::max);
+
+        // Zone 1: Direct callers (hop 1)
         let direct_count = direct_callers.len();
-
+        let mut zone1_nodes: Vec<AffectedNode> = Vec::with_capacity(direct_count);
         for caller in &direct_callers {
-            let is_hot = caller.telemetry.as_ref().map_or(false, |t| t.is_hot_path);
-            if is_hot { hot_path_affected = true; }
+            let is_hot = caller.telemetry.as_ref().is_some_and(|t| t.is_hot_path);
+            if is_hot {
+                hot_path_affected = true;
+            }
+            let ppr = reverse_ppr.get(&caller.id).copied().unwrap_or(0.0);
+            let norm_ppr = if max_caller_ppr > 0.0 { (ppr / max_caller_ppr) as f32 } else { 0.0 };
+            let base = if contract_breaking { 0.85 } else { 0.65 };
 
-            let zone = if is_hot || contract_breaking {
-                RiskZone::Critical
-            } else {
-                RiskZone::High
-            };
-
-            affected_nodes.push(AffectedNode {
+            zone1_nodes.push(AffectedNode {
                 node_name: caller.name.clone(),
                 file: caller.location.file.to_string_lossy().to_string(),
                 line: caller.location.start_line,
-                risk_zone: zone,
+                risk_zone: if is_hot || contract_breaking { RiskZone::Critical } else { RiskZone::High },
                 reason: if contract_breaking {
                     "Direct caller + contract breaking change".to_string()
                 } else {
                     "Direct caller".to_string()
                 },
-                impact_score: if contract_breaking { 0.9 } else { 0.7 },
+                impact_score: (base + 0.15 * norm_ppr).min(1.0),
             });
-
-            if matches!(caller.kind, NodeKind::ApiRoute) {
-                affected_routes.push(caller.name.clone());
-            }
         }
+        zone1_nodes.sort_by(|a, b| {
+            b.impact_score
+                .partial_cmp(&a.impact_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.node_name.cmp(&b.node_name))
+        });
+        affected_nodes.extend(zone1_nodes);
 
-        // Zone 2: Transitive callers (indirect impact)
-        let mut seen: HashSet<String> = direct_callers.iter()
-            .map(|n| n.id.to_string())
-            .collect();
-        seen.insert(changed_node_id.to_string());
+        // Zone 2: Transitive callers (hops 2..=MAX_BLAST_DEPTH), ranked by reverse PPR & depth decay
+        let transitive_count = transitive_callers.len();
+        let mut weighted_transitive = 0.0_f32;
+        let mut zone2_scored: Vec<(f64, AffectedNode)> = Vec::with_capacity(transitive_count);
+        for (trans_caller, hop) in &transitive_callers {
+            let is_hot = trans_caller.telemetry.as_ref().is_some_and(|t| t.is_hot_path);
+            if is_hot {
+                hot_path_affected = true;
+            }
+            let depth_decay = TRANSITIVE_DEPTH_DECAY.powi((*hop as i32) - 1);
+            weighted_transitive += depth_decay;
+            let ppr = reverse_ppr.get(&trans_caller.id).copied().unwrap_or(0.0);
+            let norm_ppr = if max_caller_ppr > 0.0 { (ppr / max_caller_ppr) as f32 } else { 0.0 };
+            let hot_bonus = if is_hot { 0.20 } else { 0.0 };
+            let score = (0.15 + 0.30 * depth_decay + 0.20 * norm_ppr + hot_bonus).clamp(0.15, 0.85);
 
-        let mut transitive_count = 0;
-        for caller in &direct_callers {
-            let transitive = self.graph.callers_of(&caller.id);
-            for trans_caller in transitive {
-                let id_str = trans_caller.id.to_string();
-                if seen.contains(&id_str) { continue; }
-                seen.insert(id_str);
-                transitive_count += 1;
-
-                let is_hot = trans_caller.telemetry.as_ref().map_or(false, |t| t.is_hot_path);
-                if is_hot { hot_path_affected = true; }
-
-                affected_nodes.push(AffectedNode {
+            zone2_scored.push((
+                ppr,
+                AffectedNode {
                     node_name: trans_caller.name.clone(),
                     file: trans_caller.location.file.to_string_lossy().to_string(),
                     line: trans_caller.location.start_line,
                     risk_zone: if is_hot { RiskZone::High } else { RiskZone::Medium },
-                    reason: "Transitive caller".to_string(),
-                    impact_score: if is_hot { 0.55 } else { 0.35 },
-                });
-            }
+                    reason: format!("Transitive caller (hop {hop}, ppr={ppr:.3})"),
+                    impact_score: score,
+                },
+            ));
         }
+        zone2_scored.sort_by(|a, b| {
+            b.1.impact_score
+                .partial_cmp(&a.1.impact_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| a.1.node_name.cmp(&b.1.node_name))
+        });
+        affected_nodes.extend(zone2_scored.into_iter().map(|(_, node)| node));
 
         // Zone 2.5: 5th-Dimension Git Temporal Co-Change Coupling (EdgeKind::CoChangesWith)
         let co_change_partners = self.graph.co_change_partners_of(changed_node_id);
         let mut structured_findings: Vec<StructuredFinding> = Vec::new();
-        let changed_file = changed_node
-            .location
-            .file
-            .to_string_lossy()
-            .replace('\\', "/");
+        let changed_file = changed_node.location.file.to_string_lossy().replace('\\', "/");
         let changed_line = changed_node.location.start_line.max(1);
 
         if contract_breaking {
             for caller in direct_callers.iter().take(3) {
                 let caller_file = caller.location.file.to_string_lossy().replace('\\', "/");
                 let caller_line = caller.location.start_line.max(1);
-                structured_findings.push(StructuredFinding {
-                    file: caller_file.clone(),
-                    line: caller_line,
-                    summary: format!(
-                        "Contract-breaking modification in '{}' directly impacts caller '{}'",
-                        changed_node.name, caller.name
-                    ),
-                    short_summary: truncate_60(&format!(
-                        "Contract break on caller '{}'",
-                        caller.name
-                    )),
-                    failure_scenario: format!(
-                        "When '{}' is invoked at {}:{}, incompatible signature or return invariants in '{}' will cause a compile or runtime contract failure.",
-                        caller.name, caller_file, caller_line, changed_node.name
-                    ),
-                    category: "correctness".to_string(),
-                    verdict: "CONFIRMED".to_string(),
-                });
+                structured_findings.push(make_finding(
+                    caller_file.clone(),
+                    caller_line,
+                    format!("Contract-breaking modification in '{}' directly impacts caller '{}'", changed_node.name, caller.name),
+                    &format!("Contract break on caller '{}'", caller.name),
+                    format!("When '{}' is invoked at {}:{}, incompatible signature or return invariants in '{}' will cause a compile or runtime contract failure.", caller.name, caller_file, caller_line, changed_node.name),
+                    "correctness",
+                    "CONFIRMED",
+                ));
             }
         }
-
         if changed_node.heuristics.is_efficiency_hotspot() {
-            structured_findings.push(StructuredFinding {
-                file: changed_file.clone(),
-                line: changed_line,
-                summary: format!(
-                    "Algorithmic loop amplification in '{}' (transitive_loop_depth={}, linear_scan_in_loop={}, alloc_in_loop={})",
-                    changed_node.name,
-                    changed_node.heuristics.transitive_loop_depth,
-                    changed_node.heuristics.linear_scan_in_loop,
-                    changed_node.heuristics.alloc_in_loop
-                ),
-                short_summary: truncate_60(&format!(
-                    "Loop amplification in '{}'",
-                    changed_node.name
-                )),
-                failure_scenario: format!(
-                    "Under non-trivial input sizes, '{}' executes nested iteration/linear scans across {} upstream caller(s), risking p99 latency spikes.",
-                    changed_node.name,
-                    direct_count + transitive_count
-                ),
-                category: "efficiency".to_string(),
-                verdict: "CONFIRMED".to_string(),
-            });
+            structured_findings.push(make_finding(
+                changed_file.clone(),
+                changed_line,
+                format!("Algorithmic loop amplification in '{}' (transitive_loop_depth={}, linear_scan_in_loop={}, alloc_in_loop={})", changed_node.name, changed_node.heuristics.transitive_loop_depth, changed_node.heuristics.linear_scan_in_loop, changed_node.heuristics.alloc_in_loop),
+                &format!("Loop amplification in '{}'", changed_node.name),
+                format!("Under non-trivial input sizes, '{}' executes nested iteration/linear scans across {} upstream caller(s), risking p99 latency spikes.", changed_node.name, direct_count + transitive_count),
+                "efficiency",
+                "CONFIRMED",
+            ));
         }
-
         if changed_node.heuristics.is_simplification_candidate() {
-            structured_findings.push(StructuredFinding {
-                file: changed_file.clone(),
-                line: changed_line,
-                summary: format!(
-                    "High control-flow complexity in '{}' (cyclomatic={}, cognitive_load={:.0})",
-                    changed_node.name,
-                    changed_node.heuristics.cyclomatic_complexity,
-                    changed_node.heuristics.cognitive_load_score
-                ),
-                short_summary: truncate_60(&format!(
-                    "High branch complexity in '{}'",
-                    changed_node.name
-                )),
-                failure_scenario: format!(
-                    "Modifying deeply nested branches in '{}' at {}:{} without guard-clause simplification increases unhandled edge-case regressions.",
-                    changed_node.name, changed_file, changed_line
-                ),
-                category: "simplification".to_string(),
-                verdict: "PLAUSIBLE".to_string(),
-            });
+            structured_findings.push(make_finding(
+                changed_file.clone(),
+                changed_line,
+                format!("High control-flow complexity in '{}' (cyclomatic={}, cognitive_load={:.0})", changed_node.name, changed_node.heuristics.cyclomatic_complexity, changed_node.heuristics.cognitive_load_score),
+                &format!("High branch complexity in '{}'", changed_node.name),
+                format!("Modifying deeply nested branches in '{}' at {}:{} without guard-clause simplification increases unhandled edge-case regressions.", changed_node.name, changed_file, changed_line),
+                "simplification",
+                "PLAUSIBLE",
+            ));
         }
-
         if self.graph.find_covering_tests(changed_node_id).is_empty()
             && (direct_count > 0 || changed_node.heuristics.cyclomatic_complexity >= 2)
         {
-            structured_findings.push(StructuredFinding {
-                file: changed_file.clone(),
-                line: changed_line,
-                summary: format!(
-                    "Symbol '{}' has {} direct caller(s) but 0 covering TestCase edges",
-                    changed_node.name, direct_count
-                ),
-                short_summary: truncate_60(&format!(
-                    "Missing test coverage for '{}'",
-                    changed_node.name
-                )),
-                failure_scenario: format!(
-                    "Behavioral regressions introduced in '{}' at {}:{} will not be caught by existing unit tests before reaching {} caller(s).",
-                    changed_node.name, changed_file, changed_line, direct_count
-                ),
-                category: "test-coverage".to_string(),
-                verdict: "CONFIRMED".to_string(),
-            });
+            structured_findings.push(make_finding(
+                changed_file.clone(),
+                changed_line,
+                format!("Symbol '{}' has {} direct caller(s) but 0 covering TestCase edges", changed_node.name, direct_count),
+                &format!("Missing test coverage for '{}'", changed_node.name),
+                format!("Behavioral regressions introduced in '{}' at {}:{} will not be caught by existing unit tests before reaching {} caller(s).", changed_node.name, changed_file, changed_line, direct_count),
+                "test-coverage",
+                "CONFIRMED",
+            ));
         }
-
         for (partner, confidence_pct) in co_change_partners {
-            let id_str = partner.id.to_string();
-            if seen.contains(&id_str) {
+            if !seen.insert(partner.id.to_string()) {
                 continue;
             }
-            seen.insert(id_str);
             let partner_file = partner.location.file.to_string_lossy().replace('\\', "/");
             let partner_line = partner.location.start_line.max(1);
-            let score = ((confidence_pct as f32) / 100.0 * 0.65).clamp(0.30, 0.65);
             affected_nodes.push(AffectedNode {
                 node_name: partner.name.clone(),
                 file: partner.location.file.to_string_lossy().to_string(),
                 line: partner.location.start_line,
-                risk_zone: if confidence_pct >= 75 {
-                    RiskZone::High
-                } else {
-                    RiskZone::Medium
-                },
+                risk_zone: if confidence_pct >= 75 { RiskZone::High } else { RiskZone::Medium },
                 reason: format!("Git temporal co-change partner ({}% confidence)", confidence_pct),
-                impact_score: score,
+                impact_score: ((confidence_pct as f32) / 100.0 * 0.65).clamp(0.30, 0.65),
             });
-            structured_findings.push(StructuredFinding {
-                file: partner_file.clone(),
-                line: partner_line,
-                summary: format!(
-                    "Temporal co-change coupling ({}% confidence) between '{}' and '{}'",
-                    confidence_pct, changed_node.name, partner.name
-                ),
-                short_summary: truncate_60(&format!(
-                    "Co-change drift risk with '{}'",
-                    partner.name
-                )),
-                failure_scenario: format!(
-                    "Historical commits modify '{}' ({}:{}) alongside '{}' {}% of the time; updating only one side risks schema or state desynchronization.",
-                    partner.name, partner_file, partner_line, changed_node.name, confidence_pct
-                ),
-                category: "correctness".to_string(),
-                verdict: "PLAUSIBLE".to_string(),
-            });
+            structured_findings.push(make_finding(
+                partner_file.clone(),
+                partner_line,
+                format!("Temporal co-change coupling ({}% confidence) between '{}' and '{}'", confidence_pct, changed_node.name, partner.name),
+                &format!("Co-change drift risk with '{}'", partner.name),
+                format!("Historical commits modify '{}' ({}:{}) alongside '{}' {}% of the time; updating only one side risks schema or state desynchronization.", partner.name, partner_file, partner_line, changed_node.name, confidence_pct),
+                "correctness",
+                "PLAUSIBLE",
+            ));
         }
 
         let qe = GraphQueryEngine::new(self.graph);
@@ -454,7 +463,7 @@ impl<'g> ImpactAnalyzer<'g> {
         // Overall impact score
         let impact_score = compute_overall_impact(
             direct_count,
-            transitive_count,
+            weighted_transitive,
             hot_path_affected,
             contract_breaking,
             self_impact,
@@ -528,24 +537,28 @@ impl<'g> ImpactAnalyzer<'g> {
             .min(0.40); // cap bonus at +40 pp so single-file changes aren't punished
         let compound_score = (max_score + compound_bonus).min(1.0);
         let max_pagerank = reports.iter().map(|r| r.pagerank_score).fold(0.0_f64, f64::max);
-        let total_direct: usize = reports.iter().map(|r| r.direct_callers_count).sum();
-        let total_transitive: usize = reports.iter().map(|r| r.transitive_callers_count).sum();
         let any_hot_path = reports.iter().any(|r| r.hot_path_affected);
         let any_contract = reports.iter().any(|r| r.contract_breaking);
         let changed_names: Vec<String> = reports.iter()
             .flat_map(|r| r.changed_nodes.iter().cloned())
             .collect();
-        let all_routes: Vec<String> = reports.iter()
+        let mut all_routes: Vec<String> = reports.iter()
             .flat_map(|r| r.affected_routes.iter().cloned())
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
+        all_routes.sort();
+
+        // Deduplicate direct and transitive caller counts across overlapping changed nodes.
+        let dedup = self.collect_multihop_callers(changed_ids);
+        let total_direct = dedup.direct.len();
+        let total_transitive = dedup.transitive.len();
 
         let mut seen_surf = HashSet::new();
         let mut all_surfaces: Vec<VerificationSurface> = Vec::new();
         let mut seen_find = HashSet::new();
         let mut all_findings: Vec<StructuredFinding> = Vec::new();
-        let mut all_nodes: Vec<AffectedNode> = Vec::new();
+        let mut dedup_nodes: HashMap<(String, usize, String), AffectedNode> = HashMap::new();
 
         for r in reports {
             for s in r.verification_surfaces {
@@ -560,12 +573,37 @@ impl<'g> ImpactAnalyzer<'g> {
                     all_findings.push(f);
                 }
             }
-            all_nodes.extend(r.affected_nodes);
+            for node in r.affected_nodes {
+                let key = (
+                    node.file.replace('\\', "/"),
+                    node.line,
+                    node.node_name.clone(),
+                );
+                dedup_nodes
+                    .entry(key)
+                    .and_modify(|existing| {
+                        let incoming_direct = node.reason.starts_with("Direct caller");
+                        let existing_direct = existing.reason.starts_with("Direct caller");
+                        if node.impact_score > existing.impact_score
+                            || (incoming_direct && !existing_direct)
+                        {
+                            existing.impact_score = existing.impact_score.max(node.impact_score);
+                            existing.reason = node.reason.clone();
+                        }
+                        if node.risk_zone > existing.risk_zone {
+                            existing.risk_zone = node.risk_zone.clone();
+                        }
+                    })
+                    .or_insert(node);
+            }
         }
 
+        let mut all_nodes: Vec<AffectedNode> = dedup_nodes.into_values().collect();
         all_nodes.sort_by(|a, b| {
-            b.impact_score.partial_cmp(&a.impact_score)
+            b.impact_score
+                .partial_cmp(&a.impact_score)
                 .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.node_name.cmp(&b.node_name))
         });
 
         BlastRadiusReport {
@@ -614,6 +652,26 @@ impl<'g> ImpactAnalyzer<'g> {
     }
 }
 
+fn make_finding(
+    file: String,
+    line: usize,
+    summary: String,
+    short: &str,
+    failure_scenario: String,
+    category: &str,
+    verdict: &str,
+) -> StructuredFinding {
+    StructuredFinding {
+        file,
+        line,
+        summary,
+        short_summary: truncate_60(short),
+        failure_scenario,
+        category: category.to_string(),
+        verdict: verdict.to_string(),
+    }
+}
+
 fn truncate_60(s: &str) -> String {
     if s.chars().count() <= 60 {
         s.to_string()
@@ -647,13 +705,14 @@ fn compute_node_impact(node: &ChronosNode, contract_breaking: bool, pagerank_sco
 /// Compute the overall impact score for the blast radius
 fn compute_overall_impact(
     direct_callers: usize,
-    transitive_callers: usize,
+    weighted_transitive_callers: f32,
     hot_path_affected: bool,
     contract_breaking: bool,
     self_impact: f32,
 ) -> f32 {
     // 1 direct caller → 0.25 (Medium), 2+ → approaching High
-    let caller_score = ((direct_callers as f32 * 0.25) + (transitive_callers as f32 * 0.05)).min(0.5);
+    let caller_score =
+        ((direct_callers as f32 * 0.25) + (weighted_transitive_callers * 0.05)).min(0.5);
     let hot_path_bonus = if hot_path_affected { 0.25 } else { 0.0 };
     let contract_bonus = if contract_breaking { 0.25 } else { 0.0 };
 
@@ -667,29 +726,9 @@ mod tests {
 
     fn make_simple_graph() -> (ChronosGraph, NodeId, NodeId) {
         let mut graph = ChronosGraph::new();
-
-        let fn_id = NodeId::new("src/user.ts", "getUser", &NodeKind::Function);
-        let fn_node = ChronosNode::new(
-            fn_id.clone(),
-            NodeKind::Function,
-            "getUser",
-            "UserService::getUser",
-            SourceLocation::lines("src/user.ts", 5, 15),
-        );
-        graph.add_node(fn_node);
-
-        let caller_id = NodeId::new("src/api.ts", "handleRequest", &NodeKind::Function);
-        let caller_node = ChronosNode::new(
-            caller_id.clone(),
-            NodeKind::Function,
-            "handleRequest",
-            "api::handleRequest",
-            SourceLocation::lines("src/api.ts", 20, 30),
-        );
-        graph.add_node(caller_node);
-
+        let fn_id = add_fn(&mut graph, "src/user.ts", "getUser", 5);
+        let caller_id = add_fn(&mut graph, "src/api.ts", "handleRequest", 20);
         graph.add_edge(&caller_id, &fn_id, ChronosEdge::new(EdgeKind::Calls)).ok();
-
         (graph, fn_id, caller_id)
     }
 
@@ -743,5 +782,75 @@ mod tests {
         assert_eq!(RiskZone::from_score(0.6), RiskZone::High);
         assert_eq!(RiskZone::from_score(0.3), RiskZone::Medium);
         assert_eq!(RiskZone::from_score(0.1), RiskZone::Safe);
+    }
+
+    fn add_fn(graph: &mut ChronosGraph, file: &str, name: &str, line: usize) -> NodeId {
+        let id = NodeId::new(file, name, &NodeKind::Function);
+        graph.add_node(ChronosNode::new(
+            id.clone(),
+            NodeKind::Function,
+            name,
+            format!("{file}::{name}"),
+            SourceLocation::lines(file, line, line + 5),
+        ));
+        id
+    }
+
+    #[test]
+    fn test_multihop_blast_radius_reaches_hop3_and_hop4_and_ranks_by_ppr() {
+        let mut graph = ChronosGraph::new();
+        let target = add_fn(&mut graph, "src/core.rs", "chargeCard", 10);
+        let hop1 = add_fn(&mut graph, "src/pay.rs", "executePayment", 20);
+        let hop2 = add_fn(&mut graph, "src/order.rs", "finalizeOrder", 30);
+        let hop3 = NodeId::new("src/api.rs", "POST /checkout", &NodeKind::ApiRoute);
+        graph.add_node(ChronosNode::new(
+            hop3.clone(),
+            NodeKind::ApiRoute,
+            "POST /checkout",
+            "api::POST /checkout",
+            SourceLocation::lines("src/api.rs", 40, 50),
+        ));
+        let hop4 = add_fn(&mut graph, "src/web.rs", "submitCheckoutForm", 60);
+
+        // hop4 -> hop3 -> hop2 -> hop1 -> target
+        graph.add_edge(&hop1, &target, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+        graph.add_edge(&hop2, &hop1, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+        graph.add_edge(&hop3, &hop2, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+        graph.add_edge(&hop4, &hop3, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+
+        let report = ImpactAnalyzer::new(&graph).analyze(&target, false);
+        assert_eq!(report.direct_callers_count, 1);
+        assert_eq!(report.transitive_callers_count, 3, "Must discover hops 2, 3, and 4");
+        assert!(
+            report.affected_routes.contains(&"POST /checkout".to_string()),
+            "ApiRoute at hop 3 must be collected into affected_routes"
+        );
+
+        let pos_hop2 = report.affected_nodes.iter().position(|n| n.node_name == "finalizeOrder").unwrap();
+        let pos_hop3 = report.affected_nodes.iter().position(|n| n.node_name == "POST /checkout").unwrap();
+        let pos_hop4 = report.affected_nodes.iter().position(|n| n.node_name == "submitCheckoutForm").unwrap();
+        assert!(pos_hop2 < pos_hop3 && pos_hop3 < pos_hop4, "Closer/higher-PPR callers must outrank distant ones");
+        assert!(report.affected_nodes[pos_hop2].impact_score > report.affected_nodes[pos_hop4].impact_score);
+    }
+
+    #[test]
+    fn test_analyze_diff_deduplicates_overlapping_callers() {
+        let mut graph = ChronosGraph::new();
+        let fn_a = add_fn(&mut graph, "src/a.rs", "computeTax", 10);
+        let fn_b = add_fn(&mut graph, "src/b.rs", "computeShipping", 20);
+        let shared = add_fn(&mut graph, "src/c.rs", "checkoutOrder", 30);
+        let upstream = add_fn(&mut graph, "src/d.rs", "handleCheckout", 40);
+
+        graph.add_edge(&shared, &fn_a, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+        graph.add_edge(&shared, &fn_b, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+        graph.add_edge(&upstream, &shared, ChronosEdge::new(EdgeKind::Calls)).unwrap();
+
+        let report = ImpactAnalyzer::new(&graph).analyze_diff(&[&fn_a, &fn_b]);
+        assert_eq!(report.direct_callers_count, 1, "shared caller must not be double-counted");
+        assert_eq!(report.transitive_callers_count, 1, "upstream caller must not be double-counted");
+        let shared_hits = report.affected_nodes.iter().filter(|n| n.node_name == "checkoutOrder").count();
+        let upstream_hits = report.affected_nodes.iter().filter(|n| n.node_name == "handleCheckout").count();
+        assert_eq!(shared_hits, 1, "affected_nodes must deduplicate overlapping direct caller");
+        assert_eq!(upstream_hits, 1, "affected_nodes must deduplicate overlapping transitive caller");
     }
 }
