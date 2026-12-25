@@ -16,8 +16,8 @@
 ## 🚀 Quick Start
 
 1. Install the extension from the VS Code Marketplace (or load the `.vsix` file).
-2. Open a TypeScript or JavaScript workspace.
-3. If `chronos-mcp` binary is not found on your system PATH, the extension will prompt you to configure or download the pre-compiled binary.
+2. Open a workspace in any supported language (TypeScript, JavaScript, Python, Rust, Go, C/C++, or Java).
+3. If `chronos-mcp` binary is not found on your system PATH, the extension prompts you to configure a path or download the SHA-256-verified pre-compiled release binary.
 4. Use `Ctrl+Shift+P` (or `Cmd+Shift+P`) and type:
    - `CHRONOS: Analyze File`
    - `CHRONOS: Show Hotspots`

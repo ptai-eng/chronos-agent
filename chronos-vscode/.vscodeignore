@@ -5,4 +5,4 @@ src/**
 tsconfig.json
 **/*.map
 **/*.ts
-!out/**/*.js
+!out/*.js

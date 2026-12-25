@@ -6,14 +6,29 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: 'Dry-run only: render and print Homebrew Formula without releasing or pushing to tap'
-        type: boolean
-        default: true
+      mode:
+        description: 'Workflow mode: dry_run (Homebrew render only) or macos_backfill (test/build macOS ARM64 & attach to existing release)'
+        type: choice
+        default: dry_run
+        options:
+          - dry_run
+          - macos_backfill
       version:
-        description: 'Version tag for dry-run (e.g. v1.8.2; defaults to Cargo.toml version)'
+        description: 'Target release tag (e.g. v1.8.2; defaults to Cargo.toml version)'
         type: string
         default: ''
+      macos_runner:
+        description: 'GitHub-hosted macOS ARM64 runner label for macos_backfill'
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-26
+          - macos-latest
+      run_tests:
+        description: 'Run cargo test --workspace on macOS before packaging binaries'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -23,7 +38,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.name }}
-    if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
+    if: ${{ github.event_name == 'push' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     strategy:
@@ -78,8 +93,8 @@ jobs:
 
   build-macos:
     name: Build macos-arm64
-    if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
-    runs-on: macos-latest
+    if: ${{ github.event_name == 'push' }}
+    runs-on: macos-15
     timeout-minutes: 50
     continue-on-error: true
     steps:
@@ -110,12 +125,140 @@ jobs:
           name: macos-arm64
           path: chronos-macos-arm64.tar.gz
 
+  macos-backfill:
+    name: Test & Build macos-arm64 (${{ inputs.macos_runner || 'macos-15' }})
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'macos_backfill' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    timeout-minutes: 55
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve & Verify Target Tag
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          cargo_ver=$(python3 -c 'import re, pathlib; print(re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("Cargo.toml").read_text(), re.M).group(1))')
+          tag="$INPUT_VERSION"
+          if [ -z "$tag" ]; then
+            tag="v${cargo_ver}"
+          fi
+          if [ "${tag#v}" != "$cargo_ver" ]; then
+            echo "Target tag ${tag} does not match Cargo.toml version ${cargo_ver}" >&2
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Runner: $(sw_vers -productName) $(sw_vers -productVersion) ($(uname -m))"
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Workspace Tests on macOS
+        if: ${{ inputs.run_tests }}
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: |
+          cargo test --workspace
+          rm -rf target/debug
+
+      - name: Build macOS ARM64 Release Binaries
+        env:
+          CARGO_INCREMENTAL: '0'
+        run: cargo build --release -p chronos-mcp -p chronos-cli --target aarch64-apple-darwin
+
+      - name: Smoke Test & Package Binaries
+        run: |
+          set -euo pipefail
+          mkdir -p release-binaries
+          cp target/aarch64-apple-darwin/release/chronos-mcp release-binaries/
+          cp target/aarch64-apple-darwin/release/chronos release-binaries/
+          ./release-binaries/chronos --help > /tmp/chronos_help.txt
+          ./release-binaries/chronos-mcp --help > /tmp/chronos_mcp_help.txt
+          grep -q "CHRONOS" /tmp/chronos_help.txt
+          grep -q "CHRONOS" /tmp/chronos_mcp_help.txt
+          tar -czvf chronos-macos-arm64.tar.gz -C release-binaries .
+          shasum -a 256 chronos-macos-arm64.tar.gz
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: chronos-macos-arm64.tar.gz
+
+  macos-backfill-publish:
+    name: Attach macOS Asset & Refresh Release Checksums
+    needs: [macos-backfill]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'macos_backfill' && needs.macos-backfill.result == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ needs.macos-backfill.outputs.tag }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Download macOS Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64
+          path: artifacts
+
+      - name: Merge SHA256SUMS.txt, Render Formula & Upload to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ needs.macos-backfill.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$TARGET_TAG"
+          test -s artifacts/chronos-macos-arm64.tar.gz
+          gh release download "$tag" --repo "$GH_REPO" -p "SHA256SUMS.txt" -D artifacts --clobber
+          macos_line=$(cd artifacts && sha256sum chronos-macos-arm64.tar.gz)
+          grep -v 'chronos-macos-arm64\.tar\.gz$' artifacts/SHA256SUMS.txt > artifacts/SHA256SUMS.new || true
+          echo "$macos_line" >> artifacts/SHA256SUMS.new
+          LC_ALL=C sort -k2 artifacts/SHA256SUMS.new > artifacts/SHA256SUMS.txt
+          rm -f artifacts/SHA256SUMS.new
+          cat artifacts/SHA256SUMS.txt
+          python3 scripts/render_homebrew_formula.py \
+            --version "$tag" \
+            --sums artifacts/SHA256SUMS.txt \
+            --out artifacts/chronos.rb
+          if grep -q "PENDING_MACOS_BUILD" artifacts/chronos.rb; then
+            echo "ERROR: PENDING_MACOS_BUILD still present in rendered chronos.rb" >&2
+            exit 1
+          fi
+          cat artifacts/chronos.rb
+          gh release upload "$tag" \
+            artifacts/chronos-macos-arm64.tar.gz \
+            artifacts/SHA256SUMS.txt \
+            artifacts/chronos.rb \
+            --repo "$GH_REPO" \
+            --clobber
+
+      - name: Upload Rendered Homebrew Formula
+        uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-formula
+          path: artifacts/chronos.rb
+
   release:
     name: Create Release
     needs: [build, build-macos]
-    # Publish release whenever required windows-x64 & linux-x64 builds succeed even if macos-latest runner pool hits capacity
-    if: ${{ always() && (github.event_name == 'push' || inputs.dry_run != true) && needs.build.result == 'success' }}
+    # Publish release whenever required windows-x64 & linux-x64 builds succeed even if macos runner pool hits capacity
+    if: ${{ always() && github.event_name == 'push' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ github.ref_name }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
@@ -156,25 +299,28 @@ jobs:
 
   update-homebrew-tap:
     name: Update Homebrew Tap Formula
-    needs: [release]
-    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.dry_run == true) || needs.release.result == 'success') }}
+    needs: [release, macos-backfill-publish]
+    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.mode == 'dry_run') || needs.release.result == 'success' || needs.macos-backfill-publish.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout chronos-agent
         uses: actions/checkout@v5
 
       - name: Dry-run render Homebrew Formula
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'dry_run' }}
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="${{ inputs.version }}"
+          tag="$INPUT_VERSION"
           if [ -z "$tag" ]; then
             ver=$(python3 -c 'import re, pathlib; print(re.search(r"^version\s*=\s*\"([^\"]+)\"", pathlib.Path("Cargo.toml").read_text(), re.M).group(1))')
             tag="v${ver}"
           fi
           mkdir -p /tmp/homebrew-dry-run
           if curl --fail --location --silent --output /tmp/homebrew-dry-run/SHA256SUMS.txt \
-            "https://github.com/${{ github.repository }}/releases/download/${tag}/SHA256SUMS.txt"; then
+            "https://github.com/${GH_REPO}/releases/download/${tag}/SHA256SUMS.txt"; then
             echo "Loaded real SHA256SUMS.txt for ${tag}"
           else
             echo "Release ${tag} not yet published; rendering with synthetic checksums for dry-run"
@@ -187,14 +333,14 @@ jobs:
           cat /tmp/homebrew-dry-run/chronos.rb
 
       - name: Download rendered Homebrew formula
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'dry_run') }}
         uses: actions/download-artifact@v4
         with:
           name: homebrew-formula
           path: /tmp/homebrew-formula
 
       - name: Checkout ptai-eng/homebrew-tap
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'dry_run') }}
         uses: actions/checkout@v5
         with:
           repository: ptai-eng/homebrew-tap
@@ -202,7 +348,9 @@ jobs:
           path: homebrew-tap
 
       - name: Sync Formula/chronos.rb and push to homebrew-tap
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run == true) }}
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'dry_run') }}
+        env:
+          TARGET_TAG: ${{ needs.release.outputs.tag || needs.macos-backfill-publish.outputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           mkdir -p homebrew-tap/Formula
@@ -215,13 +363,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/chronos.rb
-          git commit -m "chore(homebrew): sync chronos formula for ${{ github.ref_name }}"
+          git commit -m "chore(homebrew): sync chronos formula for ${TARGET_TAG}"
           git push origin HEAD:main
 
   publish-mcp-registry:
     name: Build GHCR Image & Publish MCP Registry
     needs: [release]
-    if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
+    if: ${{ always() && github.event_name == 'push' && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       MCP_PUBLISHER_VERSION: v1.8.9
