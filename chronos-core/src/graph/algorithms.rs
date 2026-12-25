@@ -3,8 +3,9 @@
 //! Contains PageRank centrality, deterministic Label Propagation community detection,
 //! unified symbol path resolution, co-change partner queries, and call/test graph traversals.
 
-use petgraph::graph::NodeIndex;
-use petgraph::visit::{Bfs, EdgeRef};
+use petgraph::algo::tarjan_scc;
+use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::visit::{Bfs, EdgeRef, NodeIndexable};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -601,4 +602,116 @@ impl ChronosGraph {
     pub fn tests_for(&self, target: &NodeId) -> Vec<&ChronosNode> {
         self.find_covering_tests(target)
     }
+
+    /// Recompute interprocedural `transitive_loop_depth` and `is_recursive` across all
+    /// `EdgeKind::Calls` edges in $O(V + E)$ time using Tarjan's SCC decomposition.
+    ///
+    /// Processes SCCs in reverse topological order (callees before callers), summing
+    /// per-call-site `call_loop_depth` along inter-SCC edges and capping intra-SCC
+    /// cycle amplification to at most `+1` when an intra-SCC call executes inside a loop.
+    pub fn recompute_transitive_loop_depths_scc(&mut self) {
+        let n = self.graph.node_count();
+        if n == 0 {
+            return;
+        }
+
+        let mut call_graph: DiGraph<NodeIndex, u32> =
+            DiGraph::with_capacity(n, self.graph.edge_count());
+        let mut orig_to_call: Vec<Option<NodeIndex>> = vec![None; self.graph.node_bound()];
+        let mut own_depth: Vec<u32> = Vec::with_capacity(n);
+
+        for orig_idx in self.graph.node_indices() {
+            let c_idx = call_graph.add_node(orig_idx);
+            orig_to_call[orig_idx.index()] = Some(c_idx);
+            own_depth.push(self.graph[orig_idx].heuristics.loop_depth);
+        }
+
+        for edge in self.graph.edge_references() {
+            if matches!(edge.weight().kind, EdgeKind::Calls) {
+                if let (Some(u), Some(v)) = (
+                    orig_to_call[edge.source().index()],
+                    orig_to_call[edge.target().index()],
+                ) {
+                    call_graph.add_edge(u, v, edge.weight().call_loop_depth);
+                }
+            }
+        }
+
+        // petgraph::algo::tarjan_scc returns SCCs in reverse topological order (callees first).
+        let sccs = tarjan_scc(&call_graph);
+        let mut scc_id: Vec<usize> = vec![usize::MAX; n];
+        for (cid, comp) in sccs.iter().enumerate() {
+            for &u in comp {
+                scc_id[u.index()] = cid;
+            }
+        }
+
+        let mut trans: Vec<u32> = own_depth.clone();
+        let mut is_recursive: Vec<bool> = vec![false; n];
+
+        for (cid, comp) in sccs.iter().enumerate() {
+            if comp.len() == 1 {
+                let u = comp[0];
+                let mut base = own_depth[u.index()];
+                let mut has_self_edge = false;
+                let mut self_in_loop = false;
+
+                for edge in call_graph.edges_directed(u, petgraph::Direction::Outgoing) {
+                    let v = edge.target();
+                    let d = *edge.weight();
+                    if v == u {
+                        has_self_edge = true;
+                        if d > 0 {
+                            self_in_loop = true;
+                        }
+                    } else {
+                        base = base.max(d.saturating_add(trans[v.index()]));
+                    }
+                }
+
+                if has_self_edge {
+                    is_recursive[u.index()] = true;
+                }
+                let intra_bonus = u32::from(self_in_loop);
+                trans[u.index()] = base.saturating_add(intra_bonus).min(10);
+            } else {
+                let mut base = 0u32;
+                let mut has_intra_loop_call = false;
+
+                for &u in comp {
+                    is_recursive[u.index()] = true;
+                    base = base.max(own_depth[u.index()]);
+                    for edge in call_graph.edges_directed(u, petgraph::Direction::Outgoing) {
+                        let v = edge.target();
+                        let d = *edge.weight();
+                        if scc_id[v.index()] == cid {
+                            if d > 0 {
+                                has_intra_loop_call = true;
+                            }
+                        } else {
+                            base = base.max(d.saturating_add(trans[v.index()]));
+                        }
+                    }
+                }
+
+                let intra_bonus = u32::from(has_intra_loop_call);
+                let scc_trans = base.saturating_add(intra_bonus).min(10);
+                for &u in comp {
+                    trans[u.index()] = scc_trans;
+                }
+            }
+        }
+
+        for c_idx in call_graph.node_indices() {
+            let orig_idx = call_graph[c_idx];
+            let node = &mut self.graph[orig_idx];
+            node.heuristics.transitive_loop_depth = trans[c_idx.index()];
+            node.heuristics.is_recursive = is_recursive[c_idx.index()];
+            node.heuristics.compute_cognitive_load();
+        }
+    }
 }
+
+#[cfg(test)]
+#[path = "algorithms_tests.rs"]
+mod algo_tests;
