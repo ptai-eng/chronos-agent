@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0",
+  "workspace": "CHRONOS-AGENT",
+  "scip_index": "chronos-v1.10.0-self.scip",
+  "metrics": {
+    "precision": 0.9868529170090387,
+    "internal_recall": 0.8586219207425919,
+    "matched_chronos_edges": 2402,
+    "false_chronos_edges": 32,
+    "verifiable_chronos_edges": 2434,
+    "unverifiable_chronos_edges": 452,
+    "in_scope_chronos_edges": 2886,
+    "total_chronos_edges": 133085,
+    "matched_oracle_calls": 2405,
+    "total_oracle_calls": 2801,
+    "internal_fn_defs": 914,
+    "homonym_false_edges": 2,
+    "homonym_false_edge_share": 0.0625
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "is_none",
+      "false_edges": 9,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/ruff/crates/ruff_linter/src/rules/refurb/rules/isinstance_type_none.rs"
+      ]
+    },
+    {
+      "callee_name": "any",
+      "false_edges": 6,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/tokio/tokio-stream/src/stream_ext.rs"
+      ]
+    },
+    {
+      "callee_name": "push",
+      "false_edges": 6,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/ruff/crates/ruff_formatter/src/printer/stack.rs"
+      ]
+    },
+    {
+      "callee_name": "iter",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/tokio/tokio/src/signal/registry.rs"
+      ]
+    },
+    {
+      "callee_name": "starts_with",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/ripgrep/crates/globset/src/glob.rs"
+      ]
+    },
+    {
+      "callee_name": "extend",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/tokio/tokio-stream/src/stream_ext/collect.rs"
+      ]
+    },
+    {
+      "callee_name": "execute_mutant",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/mutation/arena.rs"
+      ]
+    },
+    {
+      "callee_name": "run",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-cli/src/commands/audit.rs"
+      ]
+    },
+    {
+      "callee_name": "to_string",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "benchmarks/v2/.corpora/ruff/crates/ruff_python_literal/src/float.rs"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 83195,
+    "oracle_files": 111,
+    "chronos_files": 5167,
+    "shared_files": 99,
+    "oracle_only_files": 12,
+    "chronos_only_files": 5068,
+    "out_of_scope_chronos_edges": 130199,
+    "verifiable_edge_ratio": 0.8433818433818434
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, trait-object dynamic dispatch (dyn Trait), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge deduplicates Calls edges per (caller, callee) pair keeping only the first call_site_line; subsequent calls to the same callee inside one function are not stored as separate graph edges.",
+    "452 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "130199 CHRONOS edges originated in 5068 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring.",
+    "12 files indexed by SCIP had no corresponding nodes in the CHRONOS workspace graph."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

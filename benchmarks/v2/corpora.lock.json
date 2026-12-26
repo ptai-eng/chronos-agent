@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0",
+  "pinned_at": "2026-12-26",
+  "clone_depth": 250,
+  "corpora": [
+    {
+      "name": "ripgrep",
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep.git",
+      "commit": "496a9db8afade4e21334133af92fabff15f7cf4e",
+      "primary_language": "rust",
+      "role": "rust_eval_and_medium_scale",
+      "sample_edit_file": "crates/core/main.rs",
+      "comment_prefix": "//"
+    },
+    {
+      "name": "tokio",
+      "repo": "tokio-rs/tokio",
+      "url": "https://github.com/tokio-rs/tokio.git",
+      "commit": "5b726c6fd0b058af3664fbbfd5fa20a75ebb73be",
+      "primary_language": "rust",
+      "role": "rust_large_workspace",
+      "sample_edit_file": "tokio/src/lib.rs",
+      "comment_prefix": "//"
+    },
+    {
+      "name": "fastapi",
+      "repo": "fastapi/fastapi",
+      "url": "https://github.com/fastapi/fastapi.git",
+      "commit": "a2041abbd9a840b67d3e0567852ac548303bbdde",
+      "primary_language": "python",
+      "role": "python_eval_and_routes",
+      "sample_edit_file": "fastapi/applications.py",
+      "comment_prefix": "#"
+    },
+    {
+      "name": "express",
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express.git",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "primary_language": "javascript",
+      "role": "js_commonjs_eval",
+      "sample_edit_file": "lib/application.js",
+      "comment_prefix": "//"
+    },
+    {
+      "name": "hono",
+      "repo": "honojs/hono",
+      "url": "https://github.com/honojs/hono.git",
+      "commit": "e5918fd32b515eae9fdc6660b2213e301ff51aaf",
+      "primary_language": "typescript",
+      "role": "ts_typed_eval",
+      "sample_edit_file": "src/hono.ts",
+      "comment_prefix": "//"
+    },
+    {
+      "name": "ruff",
+      "repo": "astral-sh/ruff",
+      "url": "https://github.com/astral-sh/ruff.git",
+      "commit": "4372a5d3a0ed18e093119c4a67662abadf736b6a",
+      "primary_language": "rust+python",
+      "role": "scale_gate_500k_loc",
+      "sample_edit_file": "crates/ruff/src/lib.rs",
+      "comment_prefix": "//"
+    }
+  ]
+}

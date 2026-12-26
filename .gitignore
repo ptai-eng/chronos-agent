@@ -36,6 +36,7 @@ Thumbs.db
 
 # Generated benchmark artifacts & Python bytecode
 benchmarks/results.json
+benchmarks/v2/.corpora/
 index.scip
 *.scip
 __pycache__/
