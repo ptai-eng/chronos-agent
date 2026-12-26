@@ -16,7 +16,9 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 LOCK_FILE = HERE / "corpora.lock.json"
-DEFAULT_DEST = HERE / ".corpora"
+DEFAULT_DEST = Path(
+    os.environ.get("CHRONOS_CORPORA_DIR", str(Path.home() / ".cache" / "chronos-v2-corpora"))
+)
 
 SOURCE_EXTS = {
     ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",

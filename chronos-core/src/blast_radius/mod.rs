@@ -9,6 +9,7 @@
 //! ## Impact Score Formula
 //! V_impact = w1 * CallDepth + w2 * TelemetryHotness + w3 * ContractSeverity
 
+pub mod coverage;
 pub mod diff_report;
 pub mod html_report;
 mod html_template;
@@ -17,5 +18,6 @@ pub mod markdown_glance;
 pub mod sarif;
 pub mod visualizer;
 
+pub use coverage::CoverageReport;
 pub use diff_report::{DiffExportPayload, FailThreshold};
 pub use impact_matrix::{BlastRadiusReport, ImpactAnalyzer, RiskZone};

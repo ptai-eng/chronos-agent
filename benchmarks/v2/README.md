@@ -21,7 +21,7 @@ This directory pins 6 real-world repositories across Rust, Python, JavaScript (C
 ## Usage
 
 ```powershell
-# 1. Fetch all 6 pinned corpora into benchmarks/v2/.corpora/ (gitignored)
+# 1. Fetch all 6 pinned corpora into ~/.cache/chronos-v2-corpora (override via CHRONOS_CORPORA_DIR or --dest)
 uv run --python 3.12 python benchmarks/v2/fetch_corpora.py --stats
 
 # 2. Measure clean release build + all 6 corpora on v1.10.0 (before removing Kuzu)

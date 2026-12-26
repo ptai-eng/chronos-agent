@@ -6,7 +6,15 @@
 //!
 //! Eliminates schema drift (BUG-04) across every supported AI runtime.
 
+mod params;
+
 use anyhow::Result;
+use params::{
+    ANALYZE_FILE_PARAMS, BLAST_RADIUS_PARAMS, CONTRACT_STATUS_PARAMS, EDIT_SYMBOL_PARAMS,
+    EXPLORE_PARAMS, GENERATE_AGENTS_MD_PARAMS, GET_ARCHITECTURE_PARAMS, GET_SNIPPET_PARAMS,
+    HYDRATE_TELEMETRY_PARAMS, MUTATION_GATE_PARAMS, QUERY_GRAPH_PARAMS, QUERY_HOTSPOTS_PARAMS,
+    REFACTOR_SYMBOL_PARAMS, SEARCH_GRAPH_PARAMS,
+};
 use serde_json::{json, Map, Value};
 
 /// Default upper character budget applied to every MCP tool response unless overridden
@@ -66,18 +74,6 @@ pub struct ParamSpec {
     pub required_in_mcp: bool,
     pub nullable_in_strict: bool,
 }
-
-const MAX_ANSWER_CHARS_PARAM: ParamSpec = ParamSpec {
-    name: "max_answer_chars",
-    json_type: "integer",
-    description: Some(
-        "Optional maximum character budget for the response (default: 24000; <= 0 disables truncation)",
-    ),
-    enum_values: None,
-    default_val: Some(DefaultVal::Int(DEFAULT_MAX_ANSWER_CHARS as i64)),
-    required_in_mcp: false,
-    nullable_in_strict: true,
-};
 
 /// MCP `ToolAnnotations` behavioral metadata attached to every canonical tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,582 +260,6 @@ impl ToolSpec {
         })
     }
 }
-
-const HOTSPOT_FILTERS: &[&str] = &["bottlenecks", "hot_paths", "high_complexity", "all"];
-const DETAIL_MODES: &[&str] = &["summary", "complete"];
-const EDIT_OPERATIONS: &[&str] = &["replace_body", "insert_before", "insert_after"];
-const REFACTOR_ACTIONS: &[&str] = &["preview_usages", "rename", "safe_delete"];
-const AGENT_TARGETS: &[&str] = &[
-    "codex",
-    "antigravity",
-    "claude",
-    "opencode",
-    "cursor",
-    "windsurf",
-    "copilot",
-    "cline",
-    "all",
-];
-
-const ANALYZE_FILE_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "file_path",
-        json_type: "string",
-        description: Some("Absolute or workspace-relative path to the source file to analyze"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const QUERY_HOTSPOTS_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "top_n",
-        json_type: "integer",
-        description: Some("Number of hotspots to return (default: 10)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Int(10)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "filter",
-        json_type: "string",
-        description: Some("Filter type (default: all)"),
-        enum_values: Some(HOTSPOT_FILTERS),
-        default_val: Some(DefaultVal::Str("all")),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const BLAST_RADIUS_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "symbol_name",
-        json_type: "string",
-        description: Some("The function/class/name_path symbol to analyze (e.g. 'getUser', 'OrderService/create')"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "file_path",
-        json_type: "string",
-        description: Some("File containing the symbol (helps disambiguate same-name symbols)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "contract_breaking",
-        json_type: "boolean",
-        description: Some("Set true if this change modifies the public API signature"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "detail",
-        json_type: "string",
-        description: Some("Output verbosity: 'summary' (compact 30s glance) or 'complete' (writes full HTML dashboard)"),
-        enum_values: Some(DETAIL_MODES),
-        default_val: Some(DefaultVal::Str("summary")),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const MUTATION_GATE_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "file_path",
-        json_type: "string",
-        description: Some("Path to the source file to mutation-test"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "test_command",
-        json_type: "string",
-        description: Some("Test runner command (default: 'npx jest --passWithNoTests')"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Str("npx jest --passWithNoTests")),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "strict",
-        json_type: "boolean",
-        description: Some("Use 90% threshold (release gate). Default false = 80% dev gate."),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const CONTRACT_STATUS_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "watch_dir",
-        json_type: "string",
-        description: Some("Directory to index for contract changes (optional)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const QUERY_GRAPH_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "query",
-        json_type: "string",
-        description: Some("Read-only Cypher query (e.g. 'MATCH (f:ChronosNode) WHERE f.transitive_loop_depth >= 2 RETURN f.name, f.file, f.transitive_loop_depth')"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "max_rows",
-        json_type: "integer",
-        description: Some("Maximum rows to return (default: 500, ceiling: 100000)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Int(500)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "query",
-        json_type: "string",
-        description: Some("Natural-language or keyword query ranked by BM25 + structural boost + PageRank"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "name_pattern",
-        json_type: "string",
-        description: Some("Regex pattern to match symbol name or qualified_name"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "file_pattern",
-        json_type: "string",
-        description: Some("Substring or regex filter on file path"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "kind",
-        json_type: "string",
-        description: Some("Filter by node kind: Function | Class | ApiRoute | TestCase"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "min_degree",
-        json_type: "integer",
-        description: Some("Minimum total degree (fan_in + fan_out)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "min_loop_depth",
-        json_type: "integer",
-        description: Some("Minimum interprocedural nested loop depth (transitive_loop_depth)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "limit",
-        json_type: "integer",
-        description: Some("Maximum results to return (default: 50)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Int(50)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "offset",
-        json_type: "integer",
-        description: Some("Pagination offset (default: 0)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Int(0)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const GET_SNIPPET_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "symbol_name",
-        json_type: "string",
-        description: Some("Function, method, class name, or 'Class/method' name_path to retrieve"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "file_path",
-        json_type: "string",
-        description: Some("Optional file path filter to disambiguate same-name symbols"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const GET_ARCHITECTURE_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "path",
-        json_type: "string",
-        description: Some("Optional directory prefix to scope architecture analysis"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "auto_index",
-        json_type: "boolean",
-        description: Some("Automatically scan and incrementally index workspace files (default: true)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(true)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const HYDRATE_TELEMETRY_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "profile_path",
-        json_type: "string",
-        description: Some("Path to the offline profile file (.cpuprofile, .speedscope.json, .folded, .otlp.json)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "profile_content",
-        json_type: "string",
-        description: Some("Optional inline profile content string (alternative to profile_path)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "target",
-        json_type: "string",
-        description: Some("Target AI CLI/IDE ecosystem: codex | antigravity | claude | opencode | cursor | windsurf | copilot | cline | all (default: 'codex')"),
-        enum_values: Some(AGENT_TARGETS),
-        default_val: Some(DefaultVal::Str("codex")),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "project_name",
-        json_type: "string",
-        description: Some("Optional project title override for the synthesized header"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "write_to_disk",
-        json_type: "boolean",
-        description: Some("If true, writes the synthesized file(s) directly into the workspace (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "scaffold_configs",
-        json_type: "boolean",
-        description: Some("If true (with write_to_disk=true), also scaffolds native MCP configs, skills, and slash commands for the target client"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "with_hooks",
-        json_type: "boolean",
-        description: Some("If true (with write_to_disk=true), also scaffolds <20ms lifecycle hook configs (.agents/hooks.json, .claude/settings.json)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "output_path",
-        json_type: "string",
-        description: Some("Optional relative workspace path override when writing a single context file"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "auto_index",
-        json_type: "boolean",
-        description: Some("Automatically scan and incrementally index workspace files first (default: true)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(true)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const EXPLORE_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "query",
-        json_type: "string",
-        description: Some("Natural-language question, symbol name, 'Class/method' or 'Class/*' wildcard name_path, or regex pattern to explore"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "queries",
-        json_type: "array",
-        description: Some("Optional batch list of symbol names or 'Class/*' paths to explore in a single round-trip"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "file_filter",
-        json_type: "string",
-        description: Some("Optional file path substring or regex filter"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "max_symbols",
-        json_type: "integer",
-        description: Some("Maximum number of symbol bundles to return (default: 3, ceiling: 20)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Int(3)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "include_body",
-        json_type: "boolean",
-        description: Some("When false, returns only signature + line/byte spans without full source body to save tokens (default: true)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(true)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "depth",
-        json_type: "integer",
-        description: Some("Class/module outline expansion depth (default: 1; >1 expands child methods for matched classes)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Int(1)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "include_blast_radius",
-        json_type: "boolean",
-        description: Some("When true, attaches compact inline RiskZone + caller counts per explored symbol (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "script",
-        json_type: "string",
-        description: Some("Optional bounded ReadOnly Rhai 5D graph query script (no write functions available in MCP profile)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "auto_index",
-        json_type: "boolean",
-        description: Some("Automatically scan and incrementally index workspace on cold start (default: true)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(true)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "symbol",
-        json_type: "string",
-        description: Some("Target symbol name or 'Class/method' path to edit (resolved via fresh disk AST parse)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "file",
-        json_type: "string",
-        description: Some("Relative or absolute path within workspace to the target source file"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "operation",
-        json_type: "string",
-        description: Some("Edit operation: replace_body | insert_before | insert_after"),
-        enum_values: Some(EDIT_OPERATIONS),
-        default_val: Some(DefaultVal::Str("replace_body")),
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "new_code",
-        json_type: "string",
-        description: Some("Replacement or inserted code block (indentation and CRLF/LF + BOM are auto-preserved)"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "dry_run",
-        json_type: "boolean",
-        description: Some("Validate syntax and contract impact without modifying disk (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "force",
-        json_type: "boolean",
-        description: Some("Override Stage 2 contract blast-radius block when changing a signature with callers (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
-
-const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
-    ParamSpec {
-        name: "symbol",
-        json_type: "string",
-        description: Some("Target symbol name or 'Class/method' path to analyze, rename, or safely delete"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "action",
-        json_type: "string",
-        description: Some("Refactoring action: preview_usages | rename | safe_delete"),
-        enum_values: Some(REFACTOR_ACTIONS),
-        default_val: Some(DefaultVal::Str("preview_usages")),
-        required_in_mcp: true,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "new_name",
-        json_type: "string",
-        description: Some("New identifier name (required when action == 'rename')"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "file",
-        json_type: "string",
-        description: Some("Optional defining source file path for symbol disambiguation"),
-        enum_values: None,
-        default_val: None,
-        required_in_mcp: false,
-        nullable_in_strict: true,
-    },
-    ParamSpec {
-        name: "dry_run",
-        json_type: "boolean",
-        description: Some("Preview multi-file diff and candidate sites without writing disk (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "force",
-        json_type: "boolean",
-        description: Some("Override ambiguity/homonym or dependent guards when applying rename/safe_delete (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    ParamSpec {
-        name: "use_lsp",
-        json_type: "boolean",
-        description: Some("Opt-in hybrid compiler LSP reference resolution to disambiguate candidate_sites; falls back cleanly to AST if unavailable (default: false)"),
-        enum_values: None,
-        default_val: Some(DefaultVal::Bool(false)),
-        required_in_mcp: false,
-        nullable_in_strict: false,
-    },
-    MAX_ANSWER_CHARS_PARAM,
-];
 
 /// Single canonical ordered registry of all 14 CHRONOS MCP tools.
 pub const CANONICAL_TOOLS: &[ToolSpec] = &[
@@ -1122,7 +542,10 @@ pub fn truncate_to_budget(text: &str, max_answer_chars: usize) -> String {
 
     // Reserve room for notice when budget allows so total length stays well-bounded.
     let notice_reserve = if max_answer_chars > 320 { 220 } else { 0 };
-    let target_chars = max_answer_chars.saturating_sub(notice_reserve).max(16).min(max_answer_chars);
+    let target_chars = max_answer_chars
+        .saturating_sub(notice_reserve)
+        .max(16)
+        .min(max_answer_chars);
 
     let mut cutoff_byte = text.len();
     for (idx, (byte_pos, _)) in text.char_indices().enumerate() {
@@ -1170,11 +593,20 @@ mod tests {
 
     #[test]
     fn test_zero_schema_drift_across_mcp_openai_responses_anthropic_and_gemini() {
-        let mcp_json: Value = serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Mcp).unwrap()).unwrap();
-        let openai_json: Value = serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::OpenAi).unwrap()).unwrap();
-        let resp_json: Value = serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Responses).unwrap()).unwrap();
-        let anth_json: Value = serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Anthropic).unwrap()).unwrap();
-        let gem_json: Value = serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Gemini).unwrap()).unwrap();
+        let mcp_json: Value =
+            serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Mcp).unwrap()).unwrap();
+        let openai_json: Value =
+            serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::OpenAi).unwrap())
+                .unwrap();
+        let resp_json: Value =
+            serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Responses).unwrap())
+                .unwrap();
+        let anth_json: Value =
+            serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Anthropic).unwrap())
+                .unwrap();
+        let gem_json: Value =
+            serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Gemini).unwrap())
+                .unwrap();
 
         let mcp_tools = mcp_json["tools"].as_array().unwrap();
         let openai_tools = openai_json.as_array().unwrap();
@@ -1200,45 +632,82 @@ mod tests {
             assert_eq!(gem_tools[i]["name"], name);
 
             let mcp_keys = prop_keys(&mcp_tools[i]["inputSchema"]);
-            assert_eq!(prop_keys(&openai_tools[i]["function"]["parameters"]), mcp_keys, "OpenAI drift for {name}");
-            assert_eq!(prop_keys(&resp_tools[i]["parameters"]), mcp_keys, "Responses drift for {name}");
-            assert_eq!(prop_keys(&anth_tools[i]["input_schema"]), mcp_keys, "Anthropic drift for {name}");
-            assert_eq!(prop_keys(&gem_tools[i]["parameters"]), mcp_keys, "Gemini drift for {name}");
+            assert_eq!(
+                prop_keys(&openai_tools[i]["function"]["parameters"]),
+                mcp_keys,
+                "OpenAI drift for {name}"
+            );
+            assert_eq!(
+                prop_keys(&resp_tools[i]["parameters"]),
+                mcp_keys,
+                "Responses drift for {name}"
+            );
+            assert_eq!(
+                prop_keys(&anth_tools[i]["input_schema"]),
+                mcp_keys,
+                "Anthropic drift for {name}"
+            );
+            assert_eq!(
+                prop_keys(&gem_tools[i]["parameters"]),
+                mcp_keys,
+                "Gemini drift for {name}"
+            );
 
             // OpenAI strict invariant: every property must appear in required
-            let strict_req: BTreeSet<String> = openai_tools[i]["function"]["parameters"]["required"]
+            let strict_req: BTreeSet<String> = openai_tools[i]["function"]["parameters"]
+                ["required"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|v| v.as_str().unwrap().to_string())
                 .collect();
-            assert_eq!(strict_req, mcp_keys, "OpenAI strict required mismatch for {name}");
+            assert_eq!(
+                strict_req, mcp_keys,
+                "OpenAI strict required mismatch for {name}"
+            );
         }
 
         // BUG-04 explicit regression checks
-        let search = ToolRegistry::find("chronos_search_graph").unwrap().to_strict_openai_schema();
-        assert!(search["properties"].get("offset").is_some(), "BUG-04: offset must exist in strict schema");
-        let agents_md = ToolRegistry::find("chronos_generate_agents_md").unwrap().to_strict_openai_schema();
-        assert_eq!(agents_md["properties"]["output_path"]["type"], json!(["string", "null"]));
+        let search = ToolRegistry::find("chronos_search_graph")
+            .unwrap()
+            .to_strict_openai_schema();
+        assert!(
+            search["properties"].get("offset").is_some(),
+            "BUG-04: offset must exist in strict schema"
+        );
+        let agents_md = ToolRegistry::find("chronos_generate_agents_md")
+            .unwrap()
+            .to_strict_openai_schema();
+        assert_eq!(
+            agents_md["properties"]["output_path"]["type"],
+            json!(["string", "null"])
+        );
 
         // v1.8.1 MCP annotations + 5D consistency checks
         for t in mcp_tools {
             let name = t["name"].as_str().unwrap();
             let desc = t["description"].as_str().unwrap();
-            assert!(!desc.contains("4D"), "stale 4D reference in description for {name}");
-            let ann = t["annotations"].as_object().expect("annotations present on MCP tool");
+            assert!(
+                !desc.contains("4D"),
+                "stale 4D reference in description for {name}"
+            );
+            let ann = t["annotations"]
+                .as_object()
+                .expect("annotations present on MCP tool");
             assert!(ann.contains_key("title"));
             assert!(ann.contains_key("readOnlyHint"));
             assert!(ann.contains_key("destructiveHint"));
             assert!(ann.contains_key("idempotentHint"));
             assert!(ann.contains_key("openWorldHint"));
         }
-        assert!(
-            ToolRegistry::find("chronos_explore").unwrap().annotations.read_only_hint
-        );
-        assert!(
-            ToolRegistry::find("chronos_edit_symbol").unwrap().annotations.destructive_hint
-        );
+        assert!(ToolRegistry::find("chronos_explore")
+            .unwrap()
+            .annotations
+            .read_only_hint);
+        assert!(ToolRegistry::find("chronos_edit_symbol")
+            .unwrap()
+            .annotations
+            .destructive_hint);
     }
 
     #[test]
@@ -1250,6 +719,9 @@ mod tests {
 
         let unlimited = resolve_max_answer_chars(Some(&json!({ "max_answer_chars": -1 })));
         assert_eq!(unlimited, None);
-        assert_eq!(resolve_max_answer_chars(None), Some(DEFAULT_MAX_ANSWER_CHARS));
+        assert_eq!(
+            resolve_max_answer_chars(None),
+            Some(DEFAULT_MAX_ANSWER_CHARS)
+        );
     }
 }

@@ -30,7 +30,9 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 LOCK_FILE = HERE / "corpora.lock.json"
-DEFAULT_CORPORA_DIR = HERE / ".corpora"
+DEFAULT_CORPORA_DIR = Path(
+    os.environ.get("CHRONOS_CORPORA_DIR", str(Path.home() / ".cache" / "chronos-v2-corpora"))
+)
 BASELINES_DIR = HERE / "baselines"
 
 # Add fetch_corpora helpers
