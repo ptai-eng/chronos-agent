@@ -1,0 +1,57 @@
+name: 'CHRONOS 5D PR Blast-Radius'
+description: '5D code graph PR blast-radius comments, contract breaks, missing co-change partners, SARIF 2.1.0 & offline HTML reports'
+author: 'CHRONOS-AGENT Project'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  version:
+    description: 'Pinned CHRONOS-AGENT release tag (e.g. v1.10.0)'
+    required: false
+    default: 'v1.10.0'
+  fail-on:
+    description: 'Gate threshold to fail the check: none | medium | high | critical (default: none advisory)'
+    required: false
+    default: 'none'
+  min-cochange:
+    description: 'Minimum historical Git co-change coupling percentage (0-100, default: 60)'
+    required: false
+    default: '60'
+  upload-sarif:
+    description: 'Upload OASIS SARIF 2.1.0 results to GitHub Code Scanning (degrades gracefully on 403/404)'
+    required: false
+    default: 'true'
+  html-artifact:
+    description: 'Upload single-file offline HTML (<2 MB), JSON, and SARIF reports as a workflow artifact'
+    required: false
+    default: 'true'
+  comment:
+    description: 'Post or update sticky PR blast-radius comment (falls back to Job Summary on fork PRs / 403)'
+    required: false
+    default: 'true'
+  working-directory:
+    description: 'Workspace subdirectory to analyze'
+    required: false
+    default: '.'
+  github-token:
+    description: 'GitHub token for PR comments and SARIF upload'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  risk-level:
+    description: 'Overall PR risk level (SAFE | MEDIUM | HIGH | CRITICAL)'
+  impact-score:
+    description: 'Normalized blast-radius impact score (0.00 - 1.00)'
+  sarif-file:
+    description: 'Path to generated OASIS SARIF 2.1.0 file'
+  html-file:
+    description: 'Path to generated single-file offline HTML report'
+  json-file:
+    description: 'Path to generated canonical DiffExportPayload JSON file'
+
+runs:
+  using: 'node24'
+  main: 'dist/index.js'

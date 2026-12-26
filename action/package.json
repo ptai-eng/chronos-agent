@@ -1,0 +1,20 @@
+{
+  "name": "chronos-action",
+  "version": "1.10.0",
+  "private": true,
+  "description": "Bundled Node 24 GitHub Action for CHRONOS-AGENT 5D PR blast-radius analysis",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --minify --platform=node --target=node24 --format=cjs --outfile=dist/index.js",
+    "test": "node --test test/action.test.js"
+  },
+  "dependencies": {
+    "@actions/artifact": "^2.3.2"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

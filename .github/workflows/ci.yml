@@ -45,6 +45,38 @@ jobs:
           test -s /tmp/responses_schema.json
           test -s /tmp/AGENTS.generated.md
 
+      - name: Validate OASIS SARIF 2.1.0 & <2MB Offline HTML Export
+        run: |
+          set -euo pipefail
+          cargo run --bin chronos -- diff --range HEAD~1...HEAD --format sarif -o /tmp/diff.sarif
+          cargo run --bin chronos -- export --html -o /tmp/arch.html
+          python3 -m pip install --quiet jsonschema
+          python3 -c "import json, jsonschema; s=json.load(open('chronos-core/tests/fixtures/sarif-schema-2.1.0.json')); d=json.load(open('/tmp/diff.sarif')); jsonschema.validate(d, s); print('SARIF 2.1.0 OK, results:', len(d['runs'][0]['results']))"
+          test "$(wc -c < /tmp/arch.html)" -lt 2097152
+
+  action-tests:
+    name: GitHub Action (Node 24) Security & Bundle Freshness Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: action
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: action/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Action security & esbuild bundle freshness tests
+        run: npm test
+
   vscode-extension:
     name: VS Code Extension Compile & Security Tests
     runs-on: ubuntu-latest

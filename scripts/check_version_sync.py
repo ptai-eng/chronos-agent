@@ -1,4 +1,4 @@
-"""Verify release version parity across Cargo.toml, npm package.json, chronos-vscode, server.json, and Dockerfile."""
+"""Verify release version parity across all 7 manifests (Cargo.toml, npm, VS Code, server.json, Dockerfile, action.yml, action/package.json)."""
 
 from __future__ import annotations
 
@@ -26,6 +26,10 @@ def main() -> int:
     )
     srv = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    action_yml = (ROOT / "action" / "action.yml").read_text(encoding="utf-8")
+    action_pkg = json.loads(
+        (ROOT / "action" / "package.json").read_text(encoding="utf-8")
+    )
 
     errors: list[str] = []
     if pkg.get("version") != cargo_ver:
@@ -53,13 +57,29 @@ def main() -> int:
     if docker_ver != cargo_ver:
         errors.append(f"Dockerfile CHRONOS_VERSION=v{docker_ver} != v{cargo_ver}")
 
+    am = re.search(
+        r"^\s*version:\s*\r?\n(?:\s+(?:description|required):.*\r?\n)*\s+default:\s*['\"]?v([^\s'\"]+)['\"]?",
+        action_yml,
+        re.MULTILINE,
+    )
+    action_yml_ver = am.group(1) if am else None
+    if action_yml_ver != cargo_ver:
+        errors.append(
+            f"action/action.yml default version=v{action_yml_ver} != v{cargo_ver}"
+        )
+
+    if action_pkg.get("version") != cargo_ver:
+        errors.append(
+            f"action/package.json version={action_pkg.get('version')} != Cargo.toml {cargo_ver}"
+        )
+
     if errors:
         for e in errors:
             print(f"VERSION MISMATCH: {e}", file=sys.stderr)
         return 1
 
     print(
-        f"version_sync_ok: Cargo.toml == npm/package.json == chronos-vscode/package.json == server.json == Dockerfile ({cargo_ver})"
+        f"version_sync_ok: Cargo.toml == npm/package.json == chronos-vscode/package.json == server.json == Dockerfile == action/action.yml == action/package.json ({cargo_ver})"
     )
     return 0
 

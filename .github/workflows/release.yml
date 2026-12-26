@@ -448,3 +448,48 @@ jobs:
         run: |
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish
+
+  sync-chronos-action:
+    name: Mirror action/ to ptai-eng/chronos-action (vX.Y.Z + floating v1)
+    needs: [release]
+    if: ${{ always() && github.event_name == 'push' && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout chronos-agent
+        uses: actions/checkout@v5
+
+      - name: Checkout ptai-eng/chronos-action
+        uses: actions/checkout@v5
+        with:
+          repository: ptai-eng/chronos-action
+          ssh-key: ${{ secrets.CHRONOS_ACTION_DEPLOY_KEY }}
+          fetch-depth: 0
+          path: chronos-action-mirror
+
+      - name: Sync bundled action artifacts, commit & tag release + floating v1
+        env:
+          TARGET_TAG: ${{ needs.release.outputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -s action/action.yml
+          test -s action/dist/index.js
+          test -s action/README.md
+          test -s LICENSE
+          mkdir -p chronos-action-mirror/dist
+          cp action/action.yml chronos-action-mirror/action.yml
+          cp action/dist/index.js chronos-action-mirror/dist/index.js
+          cp action/README.md chronos-action-mirror/README.md
+          cp LICENSE chronos-action-mirror/LICENSE
+
+          cd chronos-action-mirror
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add action.yml dist/index.js README.md LICENSE
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(action): mirror chronos-action for ${TARGET_TAG}"
+            git push origin HEAD:main
+          fi
+          git tag -f "${TARGET_TAG}"
+          git tag -f v1
+          git push origin "refs/tags/${TARGET_TAG}" --force
+          git push origin refs/tags/v1 --force
