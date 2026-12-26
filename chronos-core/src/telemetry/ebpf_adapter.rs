@@ -30,6 +30,11 @@ pub mod linux {
             Ok(Self { target_pid: pid })
         }
 
+        /// Return the attached target process PID.
+        pub fn target_pid(&self) -> u32 {
+            self.target_pid
+        }
+
         /// Poll captured events from BPF ring buffer
         pub async fn poll_events(&mut self) -> Vec<EbpfEvent> {
             vec![]
