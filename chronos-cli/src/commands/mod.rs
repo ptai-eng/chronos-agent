@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod diff_audit;
+pub mod export;
 pub mod git_diff;
 pub mod glance;
 pub mod graph;

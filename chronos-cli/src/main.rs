@@ -179,6 +179,21 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Export a zero-CDN, strict-CSP, single-file interactive HTML architecture report (< 2 MB)
+    Export {
+        /// Export self-contained offline HTML5 + SVG architecture map
+        #[arg(long)]
+        html: bool,
+        /// Optional output file path (prints to stdout if omitted)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Optional subdirectory inside workspace to scope export
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Maximum source files to index (default: 2000)
+        #[arg(long, default_value_t = 2000)]
+        max_files: usize,
+    },
     /// Hydrate the 5D Code Graph from an offline profiler artifact
     Hydrate {
         /// Path to the offline profile file
@@ -474,6 +489,12 @@ async fn main() -> Result<()> {
             commands::workspace_ops::run_snippet(&workspace, symbol, file)
         }
         Commands::Arch { path, json } => commands::workspace_ops::run_arch(&workspace, path, json),
+        Commands::Export {
+            html,
+            output,
+            path,
+            max_files,
+        } => commands::export::run(&workspace, html, output, path, max_files),
         Commands::Hydrate { profile, files, json } => {
             commands::workspace_ops::run_hydrate(workspace, profile, files, json)
         }
@@ -617,6 +638,25 @@ mod tests {
             Commands::Diff {
                 ci: true,
                 min_cochange: 70,
+                ..
+            }
+        ));
+
+        let export = Cli::try_parse_from([
+            "chronos",
+            "export",
+            "--html",
+            "-o",
+            "arch.html",
+            "--max-files",
+            "1500",
+        ])
+        .unwrap();
+        assert!(matches!(
+            export.command,
+            Commands::Export {
+                html: true,
+                max_files: 1500,
                 ..
             }
         ));

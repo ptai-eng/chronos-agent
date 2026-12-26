@@ -560,14 +560,16 @@ fn write_output_file(path: &Path, content: &str) -> Result<()> {
 fn render_format(
     fmt: DiffFormat,
     payload: &DiffExportPayload,
-    _graph: &ChronosGraph,
+    graph: &ChronosGraph,
 ) -> Result<String> {
     match fmt {
         DiffFormat::Text => Ok(payload.format_text()),
         DiffFormat::Json => Ok(payload.format_json()),
         DiffFormat::Markdown => Ok(payload.format_markdown()),
-        DiffFormat::Sarif => anyhow::bail!("SARIF exporter not yet wired (T3)"),
-        DiffFormat::Html => anyhow::bail!("HTML report exporter not yet wired (T4)"),
+        DiffFormat::Sarif => Ok(chronos_core::blast_radius::sarif::export_sarif(payload)),
+        DiffFormat::Html => Ok(chronos_core::blast_radius::html_report::generate_diff_html(
+            payload, graph,
+        )),
     }
 }
 

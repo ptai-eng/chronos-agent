@@ -10,8 +10,11 @@
 //! V_impact = w1 * CallDepth + w2 * TelemetryHotness + w3 * ContractSeverity
 
 pub mod diff_report;
+pub mod html_report;
+mod html_template;
 pub mod impact_matrix;
 pub mod markdown_glance;
+pub mod sarif;
 pub mod visualizer;
 
 pub use diff_report::{DiffExportPayload, FailThreshold};

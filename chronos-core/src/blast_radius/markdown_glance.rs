@@ -88,7 +88,7 @@ pub fn generate_glance_markdown(report: &BlastRadiusReport) -> String {
 
     // Dashboard hint for high risk
     if report.needs_visual_dashboard() {
-        lines.push("\n> 📊 Full blast-radius dashboard: Run `chronos glance --html` for interactive visualization.".to_string());
+        lines.push("\n> 📊 Full blast-radius dashboard: Run `chronos export --html` for interactive visualization.".to_string());
     }
 
     lines.join("\n")
