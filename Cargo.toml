@@ -52,11 +52,6 @@ notify = "6"
 # CLI framework
 clap = { version = "4", features = ["derive"] }
 
-# Terminal UI
-ratatui = "0.28"
-
-# Crossterm for terminal backend
-crossterm = "0.28"
 kuzu = "0.11.3"
 
 # Hashing

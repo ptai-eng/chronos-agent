@@ -20,10 +20,10 @@ on:
       macos_runner:
         description: 'GitHub-hosted macOS ARM64 runner label for macos_backfill'
         type: choice
-        default: macos-26
+        default: macos-15
         options:
-          - macos-26
           - macos-15
+          - macos-26
           - macos-latest
       run_tests:
         description: 'Run cargo test --workspace on macOS before packaging binaries'
@@ -94,9 +94,11 @@ jobs:
   build-macos:
     name: Build macos-arm64
     if: ${{ github.event_name == 'push' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 50
     continue-on-error: true
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - name: Checkout Code
         uses: actions/checkout@v5
@@ -126,10 +128,12 @@ jobs:
           path: chronos-macos-arm64.tar.gz
 
   macos-backfill:
-    name: Test & Build macos-arm64 (${{ inputs.macos_runner || 'macos-26' }})
+    name: Test & Build macos-arm64 (${{ inputs.macos_runner || 'macos-15' }})
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'macos_backfill' }}
-    runs-on: ${{ inputs.macos_runner || 'macos-26' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 55
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:

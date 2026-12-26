@@ -178,10 +178,6 @@ pub trait TelemetryAdapter: Send + Sync {
     ) -> Result<TelemetrySession>;
 }
 
-#[cfg(target_os = "linux")]
-use crate::telemetry::ebpf_adapter::linux::EbpfAdapter;
-
-#[cfg(not(target_os = "linux"))]
 use crate::telemetry::ebpf_adapter::linux::EbpfAdapter;
 
 use crate::telemetry::cdp_client::CdpV8Adapter;
@@ -193,8 +189,11 @@ pub enum RuntimeAdapter {
 }
 
 impl RuntimeAdapter {
-    pub async fn best_available(#[cfg_attr(not(target_os = "linux"), allow(unused_variables))] pid: u32) -> Self {
-        #[cfg(target_os = "linux")]
+    pub async fn best_available(
+        #[cfg_attr(not(all(target_os = "linux", feature = "ebpf")), allow(unused_variables))]
+        pid: u32,
+    ) -> Self {
+        #[cfg(all(target_os = "linux", feature = "ebpf"))]
         {
             if let Ok(ebpf) = EbpfAdapter::attach(pid) {
                 return Self::Ebpf(ebpf);

@@ -38,5 +38,3 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 clap = { workspace = true }
-ratatui = { workspace = true }
-crossterm = { workspace = true }

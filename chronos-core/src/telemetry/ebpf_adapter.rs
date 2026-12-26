@@ -8,7 +8,7 @@
 //! Requires: kernel >= 5.8, CAP_BPF capability
 //! In WSL2: sudo chronos-mcp --ebpf
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "ebpf"))]
 pub mod linux {
     use anyhow::Result;
     use std::path::Path;
@@ -51,8 +51,8 @@ pub mod linux {
     }
 }
 
-// Stub for Windows — same interface, no-op implementation
-#[cfg(not(target_os = "linux"))]
+// Stub when eBPF feature is disabled or on non-Linux hosts — same interface, no-op implementation
+#[cfg(not(all(target_os = "linux", feature = "ebpf")))]
 pub mod linux {
     use anyhow::Result;
 
@@ -60,7 +60,7 @@ pub mod linux {
 
     impl EbpfAdapter {
         pub fn attach(_pid: u32) -> Result<Self> {
-            anyhow::bail!("eBPF is only available on Linux/WSL2 (kernel >= 5.8)")
+            anyhow::bail!("eBPF is only available on Linux/WSL2 (kernel >= 5.8) with --features ebpf")
         }
     }
 }
