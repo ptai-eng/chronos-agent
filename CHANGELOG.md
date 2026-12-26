@@ -2,6 +2,18 @@
 
 All notable changes to **CHRONOS-AGENT** are documented in this file.
 
+## [1.10.0] - 2026-12-26
+
+### PR Wedge: Single-Pass `chronos diff`, SARIF 2.1.0 & Offline HTML
+- **Single-Pass Multi-Output `chronos diff` (`chronos-core/src/blast_radius/diff_report.rs`, `chronos-cli/src/commands/{diff_audit,git_diff}.rs`):** Indexes the full workspace in-memory via `WorkspaceSession::open_in_memory(ws, true)` for accurate cross-file callers, API routes, covering tests, and `CO_CHANGES_WITH` partners, and emits JSON, Markdown, SARIF 2.1.0, and HTML in a single run (`--format`, `-o/--output`, `--json-out`, `--markdown-out`, `--sarif-out`, `--html-out`).
+- **PR Diff Audit Hardening:** Fixed 6 diff edge cases — Git merge-base `base...head` with shallow-clone fallback (`residual_unknowns`), `-c core.quotepath=false` with deletion-only hunks and `+++ /dev/null` file isolation, non-AST file tracking for co-change detection (default `--min-cochange 60`), real `ModuleSignature::from_parsed_module` contract-break comparison against `<merge-base>:<file>`, normalized `"MEDIUM"` risk badge (replacing `"AMBER"`), and explicit exit codes (`0` pass, `1` `--ci`/`--fail-on` threshold breach, `2` runtime/git/parse error).
+- **OASIS SARIF 2.1.0 Exporter (`chronos-core/src/blast_radius/sarif.rs`):** Emits rules `CHRONOS001`–`CHRONOS006` (`ContractBreak`, `HighBlastRadius`, `MissingCoChangePartner`, `LoopAmplification`, `UntestedHighImpact`, `HighComplexity`) with POSIX `%SRCROOT%` URIs, line-shift-invariant dual-seed `xxh64` `partialFingerprints["chronos/v1"]`, and deterministic GitHub Code Scanning caps (`5,000` results / `< 9.5 MB` with `truncated=true`), validated against the official OASIS `sarif-schema-2.1.0.json`.
+- **Single-File Offline HTML Report (`chronos-core/src/blast_radius/{html_report,html_template}.rs`, `chronos export --html`):** Generates zero-CDN, strict-CSP, `< 2 MB` interactive blast-radius and architecture reports with live search/filtering, risk pills, inline SVG graph inspector, zero `innerHTML`, BiDi stripping, `</script>` & Unicode line-separator escaping, and deterministic `1.9 MB` compaction. Fixed stale `chronos glance --html` hint in `markdown_glance.rs`.
+
+### Bundled Node 24 GitHub Action (`ptai-eng/chronos-action`) & CI/Packaging Hygiene
+- **Zero-Build `action/` (`using: 'node24'`, `esbuild` bundle):** Drops into any repository in 5 lines of YAML (`uses: ptai-eng/chronos-action@v1`) with advisory default (`fail-on: none`), fail-closed `SHA256SUMS.txt` download verification, HTTPS-only redirect handling with cross-origin auth stripping, pure-JS ZIP Central Directory & tar Zip/Tar-Slip + symlink rejection, SHA-keyed anti-poisoning cache, bot-owned sticky PR comment upsert with Markdown/BiDi sanitization, fork-PR 403 fallback to `$GITHUB_STEP_SUMMARY`, and graceful SARIF upload degradation.
+- **CI, Release Mirror & Dependency Hygiene:** Switched macOS release runner default from `macos-26` to `macos-15` (`MACOSX_DEPLOYMENT_TARGET=14.0`), upgraded CI Node runtime to Node 24, removed unused `ratatui`/`crossterm`/`aya-log` dependencies and gated Linux `aya` behind optional `feature = "ebpf"`, added fail-closed `SHA256SUMS.txt` verification in `Dockerfile`, split `chronos-cli/src/main.rs` (`< 900` LOC per ADR-005), extended `scripts/check_version_sync.py` across all 7 manifests, upgraded `.github/workflows/codex-blast-radius.yml` to dogfood `./action`, and added `sync-chronos-action` mirroring in `.github/workflows/release.yml`.
+
 ## [1.9.0] - 2026-12-25
 
 ### Precision Graph Engine v2 (Compiler-Verified SCIP Gains)

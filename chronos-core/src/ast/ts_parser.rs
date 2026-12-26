@@ -238,9 +238,22 @@ impl TypeScriptParser {
                     let id = NodeId::new(&file_path.to_string_lossy(), &label, &NodeKind::TestCase);
                     (label, id)
                 });
-                let active = test_scope.as_ref().map(|(n, id)| (n.as_str(), id)).or(current_fn);
-                if test_scope.is_none() {
-                    self.extract_call(node, source, module, file_path, active);
+                let route_scope = if test_scope.is_none() {
+                    try_extract_express_route(node, source, file_path).map(|route_node| {
+                        let scope = (route_node.name.clone(), route_node.id.clone());
+                        module.api_routes.push(route_node);
+                        scope
+                    })
+                } else {
+                    None
+                };
+                let active = test_scope
+                    .as_ref()
+                    .or(route_scope.as_ref())
+                    .map(|(n, id)| (n.as_str(), id))
+                    .or(current_fn);
+                if test_scope.is_none() && route_scope.is_none() {
+                    self.extract_call(node, source, module, active);
                 }
                 self.recurse_children(node, source, module, file_path, current_class, active);
             }
@@ -384,14 +397,8 @@ impl TypeScriptParser {
         node: tree_sitter::Node,
         source: &[u8],
         module: &mut ParsedModule,
-        file_path: &Path,
         current_fn: Option<(&str, &NodeId)>,
     ) {
-        if let Some(route_node) = try_extract_express_route(node, source, file_path) {
-            module.api_routes.push(route_node);
-            return;
-        }
-
         let Some(fn_node) = node.child_by_field_name("function") else { return };
         if matches!(
             fn_node.kind(),

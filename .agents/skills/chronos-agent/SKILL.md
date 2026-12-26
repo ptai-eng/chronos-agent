@@ -12,7 +12,7 @@ This skill connects **Google Antigravity (`agy`)**, **Claude Code**, **OpenAI Co
 
 ## Primary High-Centrality Hubs in `CHRONOS-AGENT`
 
-- **Top PageRank Hubs:** `new` (`0.0096`), `open_in_memory` (`0.0075`), `invalidate_caches` (`0.0074`), `language_for_path` (`0.0058`), `new` (`0.0057`)
+- **Top PageRank Hubs:** `new` (`0.0090`), `invalidate_caches` (`0.0074`), `open_in_memory` (`0.0068`), `language_for_path` (`0.0056`), `strip_windows_verbatim` (`0.0054`)
 
 ## Mandatory 4-Step Verification Workflow (14 MCP Tools)
 

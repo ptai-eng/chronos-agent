@@ -21,26 +21,26 @@ This repository includes `.mcp.json` and `.claude/commands/chronos-audit.md` (`/
 
 ## 3. 5D Knowledge Graph Snapshot
 
-- **Indexed Symbols:** `1050` nodes (`692` functions, `202` tests) | **Directed Edges:** `2323` (`2378` resolved calls, `654` unresolved dynamic calls)
-- **Language Distribution:** Rust (981), TypeScript (36), JavaScript (20), Python (10), C (3)
+- **Indexed Symbols:** `1198` nodes (`799` functions, `223` tests) | **Directed Edges:** `2482` (`2052` resolved calls, `30` unresolved dynamic calls)
+- **Language Distribution:** Rust (1078), JavaScript (71), TypeScript (36), Python (10), C (3)
 - **Runtime Telemetry Hydrated:** `Cold-Start Static + PageRank Mode` (`0` hot paths, `0` bottlenecks)
 
 ## 4. Architectural Modules (Label-Propagation Communities)
 
 | Module Cluster | Symbols | Internal Cohesion | Primary Symbols |
 | :--- | :---: | :---: | :--- |
-| `graph/schema` | 102 | 53% | `new`, `invalidate_caches`, `add_node`, `new` |
-| `session` | 76 | 57% | `open_in_memory`, `strip_windows_verbatim`, `is_supported`, `ensure_indexed` |
-| `ast/edit` | 39 | 75% | `new`, `apply_edits_in_memory`, `resolve_symbols`, `byte_to_line_col` |
+| `graph/schema` | 142 | 62% | `new`, `invalidate_caches`, `add_node`, `new` |
+| `session` | 73 | 62% | `open_in_memory`, `strip_windows_verbatim`, `is_supported`, `ensure_indexed` |
+| `ast/edit` | 40 | 84% | `apply_edits_in_memory`, `byte_to_line_col`, `resolve_symbols`, `count_go_parameter_list` |
 | `registry` | 34 | 84% | `specs`, `list_tools`, `to_json`, `new_shared_state_with_options` |
-| `ast/refactor` | 33 | 49% | `language_for_path`, `find_covering_tests`, `is_function_scope_kind`, `trace_verification_surfaces` |
-| `ast/polyglot_parser` | 32 | 68% | `parse_with_walker`, `node_text`, `new`, `new` |
-| `contract/signature` | 29 | 85% | `from_source`, `collapse_ws`, `extract_header_signature`, `from_parsed_module` |
-| `tests/persistent_test` | 29 | 55% | `ensure_schema`, `open`, `upsert_node_with_conn`, `validate_readonly_cypher` |
-| `ast/rs_parser` | 26 | 82% | `extract_rust_type_ident`, `has_preceding_attribute`, `join_rust_path`, `unwrap_rust_type` |
-| `ast/ts_parser` | 26 | 66% | `node_text`, `from_ts_node`, `get_child_text`, `extract_symbols` |
-| `tests/integration_test` | 26 | 40% | `new`, `nodes_by_kind`, `ingest_parsed_module`, `new` |
-| `blast_radius/impact_matrix` | 24 | 31% | `analyze`, `build_coverage_and_unknowns`, `truncate_60`, `needs_visual_dashboard` |
+| `ast/polyglot_parser` | 32 | 70% | `parse_with_walker`, `node_text`, `new`, `new` |
+| `ast/refactor` | 32 | 52% | `language_for_path`, `is_function_scope_kind`, `check_syntax_errors`, `is_module_qualifier_in_scoped_path` |
+| `ast/ts_parser` | 29 | 69% | `node_text`, `from_ts_node`, `get_child_text`, `extract_symbols` |
+| `contract/signature` | 29 | 81% | `from_source`, `collapse_ws`, `extract_header_signature`, `from_parsed_module` |
+| `tests/persistent_test` | 28 | 57% | `ensure_schema`, `open`, `upsert_node_with_conn`, `validate_readonly_cypher` |
+| `ast/rs_parser` | 26 | 84% | `extract_rust_type_ident`, `has_preceding_attribute`, `join_rust_path`, `unwrap_rust_type` |
+| `blast_radius/html_report` | 22 | 59% | `strip_bidi_controls`, `label`, `html_escape`, `render_html_shell` |
+| `mutation/operators` | 22 | 80% | `generate_mutants`, `compute_line_text_edit`, `apply_inline_env_guard`, `new` |
 
 ## 5. High-Centrality Hub Symbols (Blast-Radius Sensitive)
 
@@ -48,31 +48,31 @@ Modifying these structural hubs affects the largest transitive caller trees. **A
 
 | Symbol | Kind | File | PageRank | Fan-In | Fan-Out | Transitive Loop Depth |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: |
-| `new` | `Function` | `chronos-core/src/graph/schema.rs:397` | `0.0096` | 67 | 0 | 0 |
-| `open_in_memory` | `Function` | `chronos-core/src/session.rs:113` | `0.0075` | 28 | 3 | 0 |
+| `new` | `Function` | `chronos-core/src/graph/schema.rs:397` | `0.0090` | 67 | 0 | 0 |
 | `invalidate_caches` | `Function` | `chronos-core/src/graph/schema.rs:416` | `0.0074` | 5 | 0 | 0 |
-| `language_for_path` | `Function` | `chronos-core/src/ast/dispatcher.rs:37` | `0.0058` | 5 | 0 | 0 |
-| `new` | `Function` | `chronos-core/src/ast/ts_parser.rs:121` | `0.0057` | 19 | 0 | 0 |
+| `open_in_memory` | `Function` | `chronos-core/src/session.rs:113` | `0.0068` | 30 | 3 | 0 |
+| `language_for_path` | `Function` | `chronos-core/src/ast/dispatcher.rs:37` | `0.0056` | 5 | 0 | 0 |
 | `strip_windows_verbatim` | `Function` | `chronos-core/src/session.rs:492` | `0.0054` | 5 | 0 | 0 |
-| `node_text` | `Function` | `chronos-core/src/ast/ts_parser.rs:716` | `0.0053` | 10 | 0 | 0 |
-| `new` | `Function` | `chronos-core/src/telemetry/adapter.rs:116` | `0.0050` | 7 | 0 | 0 |
-| `is_supported` | `Function` | `chronos-core/src/ast/dispatcher.rs:95` | `0.0047` | 9 | 1 | 0 |
-| `add_node` | `Function` | `chronos-core/src/graph/schema.rs:465` | `0.0044` | 31 | 1 | 0 |
+| `add_node` | `Function` | `chronos-core/src/graph/schema.rs:465` | `0.0048` | 32 | 1 | 0 |
+| `is_supported` | `Function` | `chronos-core/src/ast/dispatcher.rs:95` | `0.0048` | 8 | 1 | 0 |
+| `node_text` | `Function` | `chronos-core/src/ast/ts_parser.rs:723` | `0.0047` | 10 | 0 | 0 |
+| `ensure_indexed` | `Function` | `chronos-core/src/session.rs:239` | `0.0044` | 33 | 4 | 3 |
+| `new` | `Function` | `chronos-core/src/telemetry/adapter.rs:116` | `0.0044` | 7 | 0 | 0 |
 
 ## 6. Algorithmic Complexity & Loop Hotspots
 
 Functions with interprocedural nested loops (`transitive_loop_depth >= 2`), linear scans inside loops ($O(N^2)$ risk), or recursion:
 
-- **`main`** (`chronos-cli/src/main.rs:341`) — `transitive_loop_depth=6`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
-- **`collect_usage_classification`** (`chronos-core/src/ast/refactor.rs:762`) — `transitive_loop_depth=5`, `linear_scan_in_loop=3`, `alloc_in_loop=12`, `recursive=false`
-- **`sync_workspace_incremental`** (`chronos-core/src/graph/persistent.rs:526`) — `transitive_loop_depth=5`, `linear_scan_in_loop=1`, `alloc_in_loop=1`, `recursive=false`
-- **`execute_rename`** (`chronos-core/src/ast/refactor.rs:182`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=5`, `recursive=false`
-- **`run`** (`chronos-cli/src/commands/graph.rs:10`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=1`, `recursive=false`
-- **`run`** (`chronos-cli/src/commands/lsp_hydrate.rs:15`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
-- **`index_file_list`** (`chronos-core/src/session.rs:290`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=6`, `recursive=false`
-- **`handle_generate_agents_md`** (`chronos-mcp/src/tools/generate_agents_md.rs:15`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=1`, `recursive=false`
-- **`handle_explore`** (`chronos-mcp/src/tools/explore.rs:16`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
-- **`extract_chronos_calls`** (`chronos-eval/src/chronos_side.rs:34`) — `transitive_loop_depth=5`, `linear_scan_in_loop=0`, `alloc_in_loop=7`, `recursive=false`
+- **`analyze_diff_workspace`** (`chronos-cli/src/commands/diff_audit.rs:81`) — `transitive_loop_depth=4`, `linear_scan_in_loop=4`, `alloc_in_loop=65`, `recursive=false`
+- **`extract_symbols`** (`chronos-core/src/ast/ts_parser.rs:172`) — `transitive_loop_depth=4`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=true`
+- **`execute_diff`** (`chronos-cli/src/commands/diff_audit.rs:594`) — `transitive_loop_depth=4`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`recurse_children`** (`chronos-core/src/ast/ts_parser.rs:275`) — `transitive_loop_depth=4`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=true`
+- **`test_pr_diff_cross_file_callers_contract_break_cochange_and_single_pass`** (`chronos-cli/src/commands/diff_audit.rs:651`) — `transitive_loop_depth=4`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`parse_source`** (`chronos-core/src/ast/ts_parser.rs:135`) — `transitive_loop_depth=4`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`parse_file`** (`chronos-core/src/ast/ts_parser.rs:129`) — `transitive_loop_depth=4`, `linear_scan_in_loop=0`, `alloc_in_loop=0`, `recursive=false`
+- **`resolve_pending_calls_and_routes`** (`chronos-core/src/graph/resolver.rs:82`) — `transitive_loop_depth=3`, `linear_scan_in_loop=3`, `alloc_in_loop=3`, `recursive=false`
+- **`detect_communities`** (`chronos-core/src/graph/algorithms.rs:383`) — `transitive_loop_depth=3`, `linear_scan_in_loop=2`, `alloc_in_loop=9`, `recursive=false`
+- **`search_graph`** (`chronos-core/src/graph/query/search.rs:79`) — `transitive_loop_depth=3`, `linear_scan_in_loop=2`, `alloc_in_loop=2`, `recursive=false`
 
 ## 7. Cross-Boundary API Routes (Frontend <-> Backend Stitched)
 
@@ -87,16 +87,16 @@ Functions with interprocedural nested loops (`transitive_loop_depth >= 2`), line
 
 Files that historically change together in Git commits. When modifying the left file, verify whether the right partner also requires updates:
 
-- `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `Dockerfile` (**100%** co-change confidence)
-- `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `npm/chronos-mcp/package.json` (**100%** co-change confidence)
+- `.github/workflows/codex-blast-radius.yml` $\rightarrow$ `.github/workflows/ci.yml` (**100%** co-change confidence)
 - `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `server.json` (**100%** co-change confidence)
-- `.gitignore` $\rightarrow$ `.github/workflows/ci.yml` (**100%** co-change confidence)
+- `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `npm/chronos-mcp/package.json` (**100%** co-change confidence)
+- `.github/workflows/publish-mcp-registry.yml` $\rightarrow$ `Dockerfile` (**100%** co-change confidence)
 - `.gitignore` $\rightarrow$ `Cargo.lock` (**100%** co-change confidence)
+- `.gitignore` $\rightarrow$ `.github/workflows/ci.yml` (**100%** co-change confidence)
 - `.gitignore` $\rightarrow$ `README.md` (**100%** co-change confidence)
 - `.gitignore` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
-- `Cargo.lock` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
+- `AGENTS.md` $\rightarrow$ `chronos-vscode/package.json` (**100%** co-change confidence)
+- `AGENTS.md` $\rightarrow$ `Cargo.toml` (**100%** co-change confidence)
+- `AGENTS.md` $\rightarrow$ `Cargo.lock` (**100%** co-change confidence)
 - `SECURITY.md` $\rightarrow$ `assets/chronos_architecture.svg` (**100%** co-change confidence)
-- `SECURITY.md` $\rightarrow$ `integrations/INTEGRATIONS.md` (**100%** co-change confidence)
-- `SECURITY.md` $\rightarrow$ `README.md` (**100%** co-change confidence)
-- `assets/chronos_architecture.svg` $\rightarrow$ `README.md` (**100%** co-change confidence)
 

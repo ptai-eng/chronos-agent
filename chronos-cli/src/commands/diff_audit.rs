@@ -222,7 +222,12 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                 .chain(pf.deletion_anchors.iter())
                 .copied()
                 .collect();
-            for node in np.functions.iter().chain(np.classes.iter()) {
+            for node in np
+                .functions
+                .iter()
+                .chain(np.classes.iter())
+                .chain(np.api_routes.iter())
+            {
                 let overlaps = new_probe_lines
                     .iter()
                     .any(|&ln| ln >= node.location.start_line && ln <= node.location.end_line);
@@ -243,7 +248,12 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
         // Map deleted lines against old AST (deleted files & deleted functions)
         if let Some(ref op) = old_parsed {
             if !pf.deleted_lines.is_empty() {
-                for node in op.functions.iter().chain(op.classes.iter()) {
+                for node in op
+                    .functions
+                    .iter()
+                    .chain(op.classes.iter())
+                    .chain(op.api_routes.iter())
+                {
                     let overlaps = pf
                         .deleted_lines
                         .iter()
@@ -254,6 +264,7 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                             np.functions
                                 .iter()
                                 .chain(np.classes.iter())
+                                .chain(np.api_routes.iter())
                                 .any(|n| n.name == node.name)
                         });
                         let ct = if !still_exists {
@@ -330,7 +341,13 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
             individual_scores.push(impact.impact_score);
             max_pagerank = max_pagerank.max(impact.pagerank_score);
             any_hot_path |= impact.hot_path_affected;
-            for r in &impact.affected_routes {
+            let mut sym_routes = impact.affected_routes.clone();
+            if let Some(n) = node {
+                if n.kind == NodeKind::ApiRoute && !sym_routes.contains(&n.name) {
+                    sym_routes.push(n.name.clone());
+                }
+            }
+            for r in &sym_routes {
                 all_routes.insert(r.clone());
             }
             for caller in graph.callers_of(node_id) {
@@ -391,7 +408,7 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                 transitive_callers: impact.transitive_callers_count,
                 contract_breaking: is_cb,
                 hot_path_affected: impact.hot_path_affected,
-                affected_routes: impact.affected_routes,
+                affected_routes: sym_routes,
                 recommended_tests: tests,
                 cyclomatic_complexity: h.map(|x| x.cyclomatic_complexity).unwrap_or(0),
                 transitive_loop_depth: h.map(|x| x.transitive_loop_depth).unwrap_or(0),

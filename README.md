@@ -74,6 +74,7 @@ Or drop `@ptai-eng/chronos-mcp` (or `chronos-mcp`) directly into any MCP client 
 ## Table of Contents
 
 - [Why CHRONOS vs. Serena & Built-in Grep](#why-chronos-vs-serena--built-in-grep)
+- [Pull Request Blast-Radius Gate (`chronos-action`)](#pull-request-blast-radius-gate-chronos-action)
 - [Core Subsystems & Verification Guarantees](#core-subsystems--verification-guarantees)
 - [Core Architecture](#core-architecture)
 - [Capability Matrix](#capability-matrix)
@@ -98,6 +99,25 @@ Coding agents normally inspect repositories with sequential `grep` + line-range 
 
 ---
 
+## Pull Request Blast-Radius Gate (`chronos-action`)
+
+Drop CHRONOS directly into any GitHub Pull Request workflow in 5 lines — no Rust toolchain, no LSP daemon, and advisory-only (`fail-on: none`) by default:
+
+```yaml
+- uses: actions/checkout@v5
+  with: { fetch-depth: 0 }
+- uses: ptai-eng/chronos-action@v1
+```
+
+In a single pass over the full repository graph (`chronos diff`), the action:
+- **Posts one sticky PR summary comment** with risk tier (`LOW` / `MEDIUM` / `HIGH` / `CRITICAL`), contract-breaking signature diffs (`ModuleSignature`), transitive callers, affected HTTP/API routes, missing Git `CO_CHANGES_WITH` partners, and covering tests (degrading gracefully to `$GITHUB_STEP_SUMMARY` on fork PRs).
+- **Uploads OASIS SARIF 2.1.0 (`CHRONOS001`–`CHRONOS006`)** to GitHub Code Scanning with line-shift-invariant `partialFingerprints` so alerts stay pinned across rebases.
+- **Attaches a single-file offline HTML blast-radius report (`< 2 MB`)** with zero external CDN dependencies, strict CSP, and an interactive inline SVG graph explorer.
+
+See [`action/README.md`](./action/README.md) for inputs (`fail-on`, `min-cochange`, `upload-sarif`, `html-artifact`) and outputs.
+
+---
+
 ## Core Subsystems & Verification Guarantees
 
 `CHRONOS-AGENT` operates as a gated **read + edit + refactor + script + evaluate** workspace engine across 7 language families (`.ts`/`.tsx`/`.js`/`.jsx`, `.py`, `.rs`, `.go`, `.c`/`.cpp`, `.java`):
@@ -109,6 +129,7 @@ Coding agents normally inspect repositories with sequential `grep` + line-range 
 | **3. Opt-In Hybrid LSP & Progressive `chronos_explore` (#12)** | Supports `Class/*` wildcard outlines (with per-`impl` `NodeId` isolation in Rust), `include_body: false` signature outlines, `depth` child expansion, batch `queries[]`, inline `include_blast_radius`, and opt-in `LspSemanticAdapter` (`rust-analyzer`, `typescript-language-server`, `pyright`, `gopls`, `clangd`, `jdtls`). Delivers **-69% to -72% estimated tokens** and **3x–4x fewer round-trips** vs. grep+read in [`benchmarks/`](./benchmarks/README.md). |
 | **4. Sandboxed `rhai` 5D Script Engine (`chronos_explore.script`, `chronos eval`, `chronos repl`)** | Embeds `rhai` (`Engine::new_raw()`, bounded at `50_000` ops, zero disk/network/shell I/O) with strict dual profiles: `ScriptProfile::ReadOnly` for MCP & `--readonly` CLI, and `ScriptProfile::FullCli` for gated CLI scripts and interactive REPL sessions. |
 | **5. `AtomicFileWriter`, `xxHash64` Sync & SCIP Eval Harness** | Transactional multi-file writes roll back all prior modified files on disk error; `WorkspaceSession::index_file` caches `last_indexed_hashes` to skip redundant watcher bursts in `<0.2ms`; [`benchmarks/eval/`](./benchmarks/eval/README.md) scores static call-graph precision and internal recall directly against `rust-analyzer scip`. |
+| **6. PR Diff Gate, SARIF 2.1.0 & Offline HTML (`chronos diff` & `chronos export --html`)** | Single-pass PR impact analysis emits JSON, Markdown, OASIS SARIF 2.1.0 (`CHRONOS001`–`006`), and zero-CDN `< 2 MB` interactive HTML reports from one full-workspace index pass, backed by the bundled Node 24 [`ptai-eng/chronos-action`](./action/README.md). |
 
 *(Release history and versioned binaries live on [GitHub Releases](https://github.com/ptai-eng/chronos-agent/releases).)*
 
@@ -209,12 +230,13 @@ chronos repl
 # 4. 1-Call Context Explore (Wildcards, Signature Outline & Blast-Radius)
 chronos explore "OrderService/*" --no-body --depth 2 --blast-radius
 
-# 5. Full Audit, Architecture, Search, Cypher & Git Diff Gate
+# 5. Full Audit, Architecture, Search, Cypher & Single-Pass PR Diff / HTML Export
 chronos audit src/services/orderService.ts
 chronos hydrate profile.cpuprofile --json
 chronos arch chronos-core/src
 chronos query "MATCH (n:ChronosNode) WHERE n.transitive_loop_depth >= 2 RETURN n.name, n.transitive_loop_depth LIMIT 10"
-chronos diff --staged --json --ci
+chronos diff --base main --head HEAD --markdown-out pr.md --sarif-out chronos.sarif --html-out blast.html --json-out diff.json
+chronos export --html -o chronos-architecture.html
 
 # 6. Opt-In Hybrid LSP Reference Hydration & SCIP Call-Graph Evaluation
 chronos lsp-hydrate src/billing.rs --symbol compute_tax --json
