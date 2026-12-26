@@ -4,6 +4,14 @@
 use crate::graph::schema::ChronosGraph;
 use serde::{Deserialize, Serialize};
 
+/// Counts of `Calls` edges grouped by provenance tier (`ast < scip < lsp`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeProvenanceCounts {
+    pub ast: usize,
+    pub scip: usize,
+    pub lsp: usize,
+}
+
 /// Coverage and completeness diagnostics for call-graph and runtime telemetry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoverageReport {
@@ -14,6 +22,8 @@ pub struct CoverageReport {
     pub external_calls: usize,
     pub unresolved_calls: usize,
     pub telemetry_hydrated: bool,
+    #[serde(default)]
+    pub edge_provenance: EdgeProvenanceCounts,
 }
 
 impl Default for CoverageReport {
@@ -25,6 +35,7 @@ impl Default for CoverageReport {
             external_calls: 0,
             unresolved_calls: 0,
             telemetry_hydrated: false,
+            edge_provenance: EdgeProvenanceCounts::default(),
         }
     }
 }
@@ -74,6 +85,7 @@ impl CoverageReport {
             uncertainty += 0.15;
         }
 
+        let (ast, scip, lsp) = graph.edge_provenance_counts();
         (
             Self {
                 call_edges_available,
@@ -82,6 +94,7 @@ impl CoverageReport {
                 external_calls: status.external_calls,
                 unresolved_calls: status.unresolved_calls,
                 telemetry_hydrated,
+                edge_provenance: EdgeProvenanceCounts { ast, scip, lsp },
             },
             unknowns,
             uncertainty,

@@ -372,10 +372,7 @@ impl GraphRepository {
         let conn = Connection::new(&self.db)
             .context("Failed to open KuzuDB connection for file delta sync")?;
 
-        let target_norm = file_path
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('\\', "/");
+        let target_norm = graph.normalize_file_path(file_path);
 
         if let Ok(mut del_stmt) = conn.prepare("MATCH (n:ChronosNode {file: $file}) DETACH DELETE n") {
             let _ = conn.execute(
@@ -387,12 +384,7 @@ impl GraphRepository {
         let mut file_node_ids = HashSet::new();
         let mut count = 0usize;
         for node in graph.all_nodes() {
-            let node_norm = node
-                .location
-                .file
-                .to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .replace('\\', "/");
+            let node_norm = graph.normalize_file_path(&node.location.file);
             if node_norm == target_norm {
                 self.upsert_node_with_conn(&conn, node)?;
                 file_node_ids.insert(node.id.0.clone());
@@ -500,6 +492,7 @@ impl GraphRepository {
                             call_site_lines: Vec::new(),
                             call_loop_depth: 0,
                             coverage_traced: matches!(edge_kind, crate::graph::schema::EdgeKind::Tests),
+                            provenance: crate::graph::schema::EdgeProvenance::Ast,
                         };
                         if graph
                             .add_edge(&NodeId(from_str), &NodeId(to_str), edge)
@@ -550,7 +543,7 @@ impl GraphRepository {
         let files_in_graph: std::collections::HashSet<String> = graph
             .all_nodes()
             .into_iter()
-            .map(|n| n.location.file.to_string_lossy().replace('\\', "/"))
+            .map(|n| graph.normalize_file_path(&n.location.file))
             .collect();
 
         let mut unchanged_files = 0usize;
@@ -563,10 +556,7 @@ impl GraphRepository {
             let Ok(current_hash) = compute_file_xxhash64(file_path) else {
                 continue;
             };
-            let norm_key = file_path
-                .to_string_lossy()
-                .trim_start_matches(r"\\?\")
-                .replace('\\', "/");
+            let norm_key = graph.normalize_file_path(file_path);
 
             if stored_hashes.get(&norm_key) == Some(&current_hash)
                 && files_in_graph.contains(&norm_key)

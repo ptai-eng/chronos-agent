@@ -71,7 +71,7 @@ pub struct AffectedNode {
     pub impact_score: f32,
 }
 
-pub use super::coverage::CoverageReport;
+pub use super::coverage::{CoverageReport, EdgeProvenanceCounts};
 
 /// Structured, line-anchored code review finding with concrete failure scenario.
 /// Inspired by Anthropic Claude Code `report-findings-tool.md` and OpenAI Codex `codex-auto-review.md`.

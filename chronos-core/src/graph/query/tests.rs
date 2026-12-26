@@ -311,6 +311,7 @@ fn test_ppr_invariants_mass_locality_determinism_and_empty_seeds() {
                 call_site_lines: Vec::new(),
                 call_loop_depth: 0,
                 coverage_traced: false,
+                provenance: EdgeProvenance::Ast,
             },
         )
         .unwrap();

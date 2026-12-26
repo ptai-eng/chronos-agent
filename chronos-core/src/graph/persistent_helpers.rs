@@ -207,6 +207,7 @@ pub(super) fn row_to_chronos_node(row: &[kuzu::Value]) -> Option<ChronosNode> {
             Some(csig_raw)
         },
         contract_mutated: false,
+        scip_symbol: None,
     })
 }
 

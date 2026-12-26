@@ -133,7 +133,7 @@ async fn handle_request(req: JsonRpcRequest, state: SharedState) -> Option<JsonR
 
             if let Some(root) = workspace_root {
                 let mut st = state.write().await;
-                if let Err(e) = st.session.rebind_workspace(root) {
+                if let Err(e) = st.rebind_workspace(root) {
                     warn!("Workspace rebind failed: {}", e);
                 } else {
                     info!("Workspace root bound to: {}", st.workspace_root.display());

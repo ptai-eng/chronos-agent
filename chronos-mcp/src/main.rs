@@ -77,10 +77,14 @@ async fn main() -> Result<()> {
     tracing::info!("CHRONOS MCP Server v{}", env!("CARGO_PKG_VERSION"));
     tracing::info!("Workspace: {}", workspace_root.display());
 
-    // Start real-time file watcher (unless disabled)
-    let _watcher = if !args.no_watch {
+    // Start real-time file watcher (disabled in --no-watch or --readonly mode)
+    let _watcher = if args.readonly {
+        tracing::info!("File watcher disabled (--readonly)");
+        None
+    } else if !args.no_watch {
         match FileWatcher::start(workspace_root.clone(), state.clone()) {
             Ok(w) => {
+                state.write().await.set_watcher_rebind_tx(w.rebind_sender());
                 tracing::info!("📡 Real-time file watcher active on {}", workspace_root.display());
                 Some(w)
             }

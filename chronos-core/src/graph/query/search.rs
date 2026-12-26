@@ -378,7 +378,8 @@ impl<'g> GraphQueryEngine<'g> {
         let pagerank = self.graph.compute_pagerank(15, 0.85);
         let pr = pagerank.get(&matched.id).copied().unwrap_or(0.0);
 
-        let disk_content = std::fs::read_to_string(&matched.location.file).ok();
+        let disk_path = self.graph.resolve_disk_path(&matched.location.file);
+        let disk_content = std::fs::read_to_string(&disk_path).ok();
         let signature = disk_content
             .as_deref()
             .map(|c| extract_header_signature(matched, c))

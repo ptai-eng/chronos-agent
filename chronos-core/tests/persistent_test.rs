@@ -49,6 +49,7 @@ fn make_function_node(file: &str, name: &str) -> ChronosNode {
         }),
         contract_signature: Some("fn(x: number) -> number".to_string()),
         contract_mutated: false,
+        scip_symbol: None,
     }
 }
 
@@ -64,6 +65,7 @@ fn make_tricky_node() -> ChronosNode {
         telemetry: None,
         contract_signature: None,
         contract_mutated: false,
+        scip_symbol: None,
     }
 }
 

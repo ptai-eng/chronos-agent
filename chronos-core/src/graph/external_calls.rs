@@ -34,8 +34,24 @@ pub(super) fn extract_workspace_crate_roots(graph: &ChronosGraph) -> HashSet<Str
     let mut roots: HashSet<String> = HashSet::new();
     let mut visited_src_parents: HashSet<std::path::PathBuf> = HashSet::new();
 
+    if let Some(ws_root) = &graph.workspace_root {
+        if let Some(name) = ws_root.file_name().and_then(|n| n.to_str()) {
+            if !name.is_empty() && name != "." {
+                roots.insert(name.to_string());
+                roots.insert(name.replace('-', "_"));
+            }
+        }
+        if visited_src_parents.insert(ws_root.clone()) {
+            if let Some(pkg_name) = read_cargo_package_name(ws_root) {
+                roots.insert(pkg_name.clone());
+                roots.insert(pkg_name.replace('-', "_"));
+            }
+        }
+    }
+
     for node in graph.all_nodes() {
         let path = &node.location.file;
+        let disk_path = graph.resolve_disk_path(path);
         let norm = path.to_string_lossy().replace('\\', "/");
 
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
@@ -44,17 +60,19 @@ pub(super) fn extract_workspace_crate_roots(graph: &ChronosGraph) -> HashSet<Str
             }
         }
 
-        // Look for `<crate_dir>/src/...` patterns
+        // Look for `<crate_dir>/src/...` patterns (both relative and resolved disk paths)
         let parts: Vec<&str> = norm.split('/').collect();
         for (i, seg) in parts.iter().enumerate() {
-            if *seg == "src" && i > 0 {
-                let crate_dir_name = parts[i - 1];
-                if !crate_dir_name.is_empty() && crate_dir_name != "." {
-                    roots.insert(crate_dir_name.to_string());
-                    roots.insert(crate_dir_name.replace('-', "_"));
+            if *seg == "src" {
+                if i > 0 {
+                    let crate_dir_name = parts[i - 1];
+                    if !crate_dir_name.is_empty() && crate_dir_name != "." {
+                        roots.insert(crate_dir_name.to_string());
+                        roots.insert(crate_dir_name.replace('-', "_"));
+                    }
                 }
-                // Reconstruct parent dir on disk to read `[package] name` from Cargo.toml once
-                let mut cur = path.as_path();
+                // Walk resolved on-disk ancestors to read `[package] name` from Cargo.toml once
+                let mut cur = disk_path.as_path();
                 while let Some(parent) = cur.parent() {
                     if parent.file_name().and_then(|n| n.to_str()) == Some("src") {
                         if let Some(crate_root) = parent.parent() {

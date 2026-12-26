@@ -317,6 +317,11 @@ async fn run_lsp_session(
         external_calls: 0,
         unresolved_calls: 0,
         telemetry_hydrated: false,
+        edge_provenance: crate::blast_radius::coverage::EdgeProvenanceCounts {
+            ast: 0,
+            scip: 0,
+            lsp: references.len(),
+        },
     };
     if !active_progress.is_empty() {
         residual_unknowns.push(format!(

@@ -152,6 +152,7 @@ fn test_add_edge_merges_multi_site_lines_and_max_loop_depth() {
                 call_site_lines: vec![42],
                 call_loop_depth: 1,
                 coverage_traced: false,
+                provenance: EdgeProvenance::Ast,
             },
         )
         .unwrap();
@@ -165,6 +166,7 @@ fn test_add_edge_merges_multi_site_lines_and_max_loop_depth() {
                 call_site_lines: vec![],
                 call_loop_depth: 3,
                 coverage_traced: true,
+                provenance: EdgeProvenance::Scip,
             },
         )
         .unwrap();
@@ -178,6 +180,7 @@ fn test_add_edge_merges_multi_site_lines_and_max_loop_depth() {
                 call_site_lines: vec![42, 99],
                 call_loop_depth: 2,
                 coverage_traced: false,
+                provenance: EdgeProvenance::Ast,
             },
         )
         .unwrap();
@@ -190,6 +193,7 @@ fn test_add_edge_merges_multi_site_lines_and_max_loop_depth() {
     assert_eq!(edge.all_call_site_lines(), vec![15, 42, 99]);
     assert_eq!(edge.call_loop_depth, 3);
     assert!(edge.coverage_traced);
+    assert_eq!(edge.provenance, EdgeProvenance::Scip);
 }
 
 #[test]
@@ -452,4 +456,44 @@ pub fn helper_b() {
     assert_eq!(g_ab.resolved_call_sites, g_ba.resolved_call_sites);
     assert_eq!(g_ab.external_calls, g_ba.external_calls);
     assert_eq!(g_ab.unresolved_call_sites, g_ba.unresolved_call_sites);
+}
+
+#[test]
+fn test_normalize_graph_path_and_batch_remove_nodes_for_files() {
+    let root = PathBuf::from(r"C:\Work\MyRepo");
+    assert_eq!(
+        normalize_graph_path(Path::new(r"\\?\C:\Work\MyRepo\src\lib.rs"), Some(&root)),
+        "src/lib.rs"
+    );
+    assert_eq!(
+        normalize_graph_path(Path::new(r".\src\sub\mod.rs"), Some(&root)),
+        "src/sub/mod.rs"
+    );
+    assert_eq!(
+        normalize_graph_path(
+            Path::new(r"\\?\UNC\server\share\repo\src\a.rs"),
+            Some(Path::new(r"\\server\share\repo"))
+        ),
+        "src/a.rs"
+    );
+
+    let mut graph = ChronosGraph::with_workspace_root(root.clone());
+    graph.add_node(make_function_node("src/a.rs", "alpha"));
+    graph.add_node(make_function_node("src/b.rs", "beta"));
+    graph.add_node(make_function_node("src/c.rs", "gamma"));
+
+    assert_eq!(
+        graph.resolve_disk_path(Path::new("src/a.rs")),
+        root.join("src/a.rs")
+    );
+
+    let mut evict = HashSet::new();
+    evict.insert(root.join("src").join("a.rs"));
+    evict.insert(PathBuf::from("./src/b.rs"));
+    let removed = graph.remove_nodes_for_files(&evict);
+    assert_eq!(removed, 2);
+    assert_eq!(graph.node_count(), 1);
+    assert!(graph.resolve_first_symbol("gamma", None).is_some());
+    assert!(graph.resolve_first_symbol("alpha", None).is_none());
+    assert!(graph.resolve_first_symbol("beta", None).is_none());
 }

@@ -9,11 +9,12 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
-use tokio::sync::RwLock;
+use tokio::sync::{mpsc, RwLock};
 
 /// The shared CHRONOS runtime state backed by `WorkspaceSession`.
 pub struct ChronosState {
     pub session: WorkspaceSession,
+    watcher_rebind_tx: Option<mpsc::UnboundedSender<PathBuf>>,
 }
 
 impl ChronosState {
@@ -27,7 +28,26 @@ impl ChronosState {
                 tracing::warn!("Session persistence unavailable ({}), using in-memory mode", e);
                 WorkspaceSession::open_in_memory(workspace_root, readonly)
             });
-        Self { session }
+        Self {
+            session,
+            watcher_rebind_tx: None,
+        }
+    }
+
+    pub fn set_watcher_rebind_tx(&mut self, tx: mpsc::UnboundedSender<PathBuf>) {
+        self.watcher_rebind_tx = Some(tx);
+    }
+
+    /// Rebind both the `WorkspaceSession` and the active background `FileWatcher` (if running).
+    pub fn rebind_workspace(&mut self, new_root: PathBuf) -> anyhow::Result<()> {
+        let prev_root = self.session.workspace_root.clone();
+        self.session.rebind_workspace(new_root)?;
+        if self.session.workspace_root != prev_root {
+            if let Some(tx) = &self.watcher_rebind_tx {
+                let _ = tx.send(self.session.workspace_root.clone());
+            }
+        }
+        Ok(())
     }
 }
 

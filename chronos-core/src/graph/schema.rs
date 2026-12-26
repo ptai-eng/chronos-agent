@@ -16,25 +16,92 @@ use chrono::{DateTime, Utc};
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use super::algorithms::ArchCluster;
 pub use super::resolver::normalize_http_route;
 
+/// Normalize a file path to workspace-relative POSIX format (`src/lib.rs`).
+/// Strips Windows verbatim prefixes (`\\?\UNC\` -> `//`, `\\?\` -> ``), converts `\` -> `/`,
+/// strips `workspace_root` prefix when present (case-insensitive on Windows), and trims `./`.
+pub fn normalize_graph_path(file: &Path, workspace_root: Option<&Path>) -> String {
+    fn to_clean_posix(p: &Path) -> String {
+        let raw = p.to_string_lossy();
+        let unverbatim = if raw.len() >= 8 && raw[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
+            format!("//{}", &raw[8..])
+        } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            raw.into_owned()
+        };
+        unverbatim.replace('\\', "/")
+    }
+
+    let mut norm = to_clean_posix(file);
+
+    if let Some(root) = workspace_root {
+        let root_norm = to_clean_posix(root);
+        let root_trimmed = root_norm.trim_end_matches('/');
+        if !root_trimmed.is_empty() {
+            let prefix_matches = if norm.starts_with(root_trimmed) {
+                true
+            } else {
+                cfg!(windows)
+                    && norm.len() >= root_trimmed.len()
+                    && norm
+                        .get(..root_trimmed.len())
+                        .is_some_and(|p| p.eq_ignore_ascii_case(root_trimmed))
+            };
+            if prefix_matches {
+                let tail = &norm[root_trimmed.len()..];
+                if tail.is_empty() {
+                    norm = String::new();
+                } else if let Some(stripped) = tail.strip_prefix('/') {
+                    norm = stripped.to_string();
+                }
+            }
+        }
+    }
+
+    while let Some(stripped) = norm.strip_prefix("./") {
+        norm = stripped.to_string();
+    }
+    norm
+}
+
 /// Unique identifier for graph nodes — stable across re-parses.
-/// Derived from: file path + symbol name + kind (to handle same-name overloads).
+/// Derived from: workspace-relative POSIX file path + kind + symbol name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub String);
 
 impl NodeId {
     pub fn new(file: &str, name: &str, kind: &NodeKind) -> Self {
+        let norm = normalize_graph_path(Path::new(file), None);
         let kind_str = format!("{:?}", kind);
-        NodeId(format!("{file}::{kind_str}::{name}"))
+        NodeId(format!("{norm}::{kind_str}::{name}"))
     }
 
     pub fn file(path: &str) -> Self {
-        NodeId(format!("file::{path}"))
+        let norm = normalize_graph_path(Path::new(path), None);
+        NodeId(format!("file::{norm}"))
+    }
+}
+
+pub(crate) fn rewrite_node_id_file(
+    id: &NodeId,
+    kind: &NodeKind,
+    name: &str,
+    rel_file: &str,
+) -> NodeId {
+    if *kind == NodeKind::File || id.0.starts_with("file::") {
+        return NodeId::file(rel_file);
+    }
+    let marker = format!("::{kind:?}::");
+    if let Some(pos) = id.0.find(&marker) {
+        NodeId(format!("{rel_file}{}", &id.0[pos..]))
+    } else {
+        NodeId::new(rel_file, name, kind)
     }
 }
 
@@ -78,6 +145,35 @@ pub enum EdgeKind {
     Tests,
     /// A co-changes with B in Git commit history (temporal coupling)
     CoChangesWith,
+}
+
+/// Confidence / provenance hierarchy for graph edges: `Ast (1) < Scip (2) < Lsp (3)`.
+/// Merging duplicate `(from, to, kind)` edges promotes provenance by `max`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeProvenance {
+    #[default]
+    Ast = 1,
+    Scip = 2,
+    Lsp = 3,
+}
+
+impl EdgeProvenance {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EdgeProvenance::Ast => "ast",
+            EdgeProvenance::Scip => "scip",
+            EdgeProvenance::Lsp => "lsp",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "scip" => EdgeProvenance::Scip,
+            "lsp" => EdgeProvenance::Lsp,
+            _ => EdgeProvenance::Ast,
+        }
+    }
 }
 
 /// Source location in the original file
@@ -254,6 +350,9 @@ pub struct ChronosNode {
     pub contract_signature: Option<String>,
     /// Whether this node's public contract was recently mutated
     pub contract_mutated: bool,
+    /// Optional canonical SCIP symbol string populated by SCIP overlay ingestion
+    #[serde(default)]
+    pub scip_symbol: Option<String>,
 }
 
 impl ChronosNode {
@@ -274,6 +373,7 @@ impl ChronosNode {
             telemetry: None,
             contract_signature: None,
             contract_mutated: false,
+            scip_symbol: None,
         }
     }
 
@@ -321,6 +421,9 @@ pub struct ChronosEdge {
     pub call_loop_depth: u32,
     /// For test edges: the coverage path discovered during test tracing
     pub coverage_traced: bool,
+    /// Source of truth that established this edge (`ast < scip < lsp`)
+    #[serde(default)]
+    pub provenance: EdgeProvenance,
 }
 
 impl ChronosEdge {
@@ -331,6 +434,7 @@ impl ChronosEdge {
             call_site_lines: Vec::new(),
             call_loop_depth: 0,
             coverage_traced: false,
+            provenance: EdgeProvenance::Ast,
         }
     }
 
@@ -369,6 +473,9 @@ pub struct ChronosGraph {
     pub(super) graph: DiGraph<ChronosNode, ChronosEdge>,
     /// Fast lookup: NodeId → petgraph NodeIndex
     pub(super) node_index: HashMap<NodeId, NodeIndex>,
+    /// Optional workspace root used to normalize graph paths to workspace-relative POSIX
+    /// and resolve them back to disk when reading source snippets or manifests.
+    pub workspace_root: Option<PathBuf>,
     /// Timestamp when last rebuilt from AST parse
     pub last_parsed: Option<DateTime<Utc>>,
     /// Timestamp when last hydrated with telemetry
@@ -398,6 +505,7 @@ impl ChronosGraph {
         Self {
             graph: DiGraph::new(),
             node_index: HashMap::new(),
+            workspace_root: None,
             last_parsed: None,
             last_hydrated: None,
             resolved_call_sites: 0,
@@ -412,6 +520,33 @@ impl ChronosGraph {
         }
     }
 
+    pub fn with_workspace_root(workspace_root: PathBuf) -> Self {
+        let mut g = Self::new();
+        g.workspace_root = Some(workspace_root);
+        g
+    }
+
+    pub fn set_workspace_root(&mut self, workspace_root: PathBuf) {
+        self.workspace_root = Some(workspace_root);
+    }
+
+    /// Normalize `file` to a workspace-relative POSIX path string when `workspace_root` is set.
+    pub fn normalize_file_path(&self, file: &Path) -> String {
+        normalize_graph_path(file, self.workspace_root.as_deref())
+    }
+
+    /// Resolve a stored workspace-relative path back to an on-disk path using `workspace_root`.
+    pub fn resolve_disk_path(&self, file: &Path) -> PathBuf {
+        if file.is_absolute() {
+            return file.to_path_buf();
+        }
+        if let Some(root) = &self.workspace_root {
+            root.join(file)
+        } else {
+            file.to_path_buf()
+        }
+    }
+
     #[inline]
     pub(super) fn invalidate_caches(&self) {
         if let Ok(mut guard) = self.pagerank_cache.write() {
@@ -422,17 +557,33 @@ impl ChronosGraph {
     /// Remove all nodes (and incident edges) belonging to `file_path`, rebuilding the node index.
     /// Used by Incremental `xxHash64` indexing when a single file is re-parsed.
     pub fn remove_nodes_for_file(&mut self, file_path: &std::path::Path) -> usize {
-        let target_norm = file_path.to_string_lossy().replace('\\', "/");
+        let mut targets = HashSet::with_capacity(1);
+        targets.insert(self.normalize_file_path(file_path));
+        self.remove_nodes_for_normalized_files(&targets)
+    }
+
+    /// Batch 1-pass `O(N)` eviction for a set of files, rebuilding `node_index` once.
+    pub fn remove_nodes_for_files(&mut self, files: &HashSet<PathBuf>) -> usize {
+        if files.is_empty() {
+            return 0;
+        }
+        let targets: HashSet<String> = files
+            .iter()
+            .map(|p| self.normalize_file_path(p))
+            .collect();
+        self.remove_nodes_for_normalized_files(&targets)
+    }
+
+    fn remove_nodes_for_normalized_files(&mut self, targets: &HashSet<String>) -> usize {
+        if targets.is_empty() {
+            return 0;
+        }
         let mut to_remove: Vec<NodeIndex> = self
             .graph
             .node_indices()
             .filter(|&idx| {
-                self.graph[idx]
-                    .location
-                    .file
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    == target_norm
+                let norm = self.normalize_file_path(&self.graph[idx].location.file);
+                targets.contains(&norm)
             })
             .collect();
         let count = to_remove.len();
@@ -440,10 +591,12 @@ impl ChronosGraph {
         for idx in to_remove {
             self.graph.remove_node(idx);
         }
-        self.file_imports.remove(&target_norm);
-        self.file_struct_fields.remove(&target_norm);
-        self.file_local_types.remove(&target_norm);
-        self.parser_unresolved_by_file.remove(&target_norm);
+        for target_norm in targets {
+            self.file_imports.remove(target_norm);
+            self.file_struct_fields.remove(target_norm);
+            self.file_local_types.remove(target_norm);
+            self.parser_unresolved_by_file.remove(target_norm);
+        }
         if count > 0 {
             self.node_index.clear();
             for idx in self.graph.node_indices() {
@@ -451,12 +604,12 @@ impl ChronosGraph {
                 self.node_index.insert(id, idx);
             }
             self.pending_call_refs.retain(|p| {
-                self.node_index.contains_key(&p.caller_id) && p.file_norm != target_norm
+                self.node_index.contains_key(&p.caller_id) && !targets.contains(&p.file_norm)
             });
             self.invalidate_caches();
         } else {
             self.pending_call_refs
-                .retain(|p| p.file_norm != target_norm);
+                .retain(|p| !targets.contains(&p.file_norm));
         }
         count
     }
@@ -508,6 +661,7 @@ impl ChronosGraph {
             existing.call_site_lines = merged;
             existing.call_loop_depth = existing.call_loop_depth.max(edge.call_loop_depth);
             existing.coverage_traced |= edge.coverage_traced;
+            existing.provenance = existing.provenance.max(edge.provenance);
             self.invalidate_caches();
         } else {
             self.graph.add_edge(from_idx, to_idx, edge);
@@ -578,6 +732,23 @@ impl ChronosGraph {
     /// Total edge count in the graph.
     pub fn edge_count(&self) -> usize {
         self.graph.edge_count()
+    }
+
+    /// Count `EdgeKind::Calls` edges grouped by provenance `(ast, scip, lsp)`.
+    pub fn edge_provenance_counts(&self) -> (usize, usize, usize) {
+        let mut ast = 0usize;
+        let mut scip = 0usize;
+        let mut lsp = 0usize;
+        for edge in self.graph.edge_weights() {
+            if edge.kind == EdgeKind::Calls {
+                match edge.provenance {
+                    EdgeProvenance::Ast => ast += 1,
+                    EdgeProvenance::Scip => scip += 1,
+                    EdgeProvenance::Lsp => lsp += 1,
+                }
+            }
+        }
+        (ast, scip, lsp)
     }
 
     /// Return references to all nodes in the graph.

@@ -91,7 +91,7 @@ impl WorkspaceSession {
         let db_path = root.join(".chronos").join("graph.kuzu");
         let repo = open_repository_if_allowed(&db_path, readonly);
 
-        let mut graph = ChronosGraph::new();
+        let mut graph = ChronosGraph::with_workspace_root(root.clone());
         if let Some(ref r) = repo {
             match r.load_into_graph(&mut graph) {
                 Ok(count) => info!("Restored {} nodes from persisted graph", count),
@@ -111,9 +111,10 @@ impl WorkspaceSession {
 
     /// Create an in-memory-only session without opening or creating `.chronos/graph.kuzu`.
     pub fn open_in_memory(workspace_root: PathBuf, readonly: bool) -> Self {
+        let root = normalize_workspace_root(&workspace_root);
         Self {
-            workspace_root: normalize_workspace_root(&workspace_root),
-            graph: ChronosGraph::new(),
+            graph: ChronosGraph::with_workspace_root(root.clone()),
+            workspace_root: root,
             repo: None,
             contracts: ContractEngine::new(),
             readonly,
@@ -435,12 +436,17 @@ impl WorkspaceSession {
     }
 
     /// Evict nodes and persisted delta when a tracked workspace file is deleted.
+    /// In `--readonly` mode, strictly avoids any on-disk persistence writes.
     pub fn evict_file(&mut self, file_path: &Path) {
         self.last_indexed_hashes.remove(file_path);
+        let disk_path = self.graph.resolve_disk_path(file_path);
+        self.last_indexed_hashes.remove(&disk_path);
         self.graph.remove_nodes_for_file(file_path);
-        if let Some(ref repo) = self.repo {
-            if let Err(e) = repo.sync_file_delta(&self.graph, file_path, None) {
-                warn!("Failed to evict deleted file {} from KuzuDB: {}", file_path.display(), e);
+        if !self.readonly {
+            if let Some(ref repo) = self.repo {
+                if let Err(e) = repo.sync_file_delta(&self.graph, file_path, None) {
+                    warn!("Failed to evict deleted file {} from KuzuDB: {}", file_path.display(), e);
+                }
             }
         }
     }
@@ -489,9 +495,13 @@ pub fn normalize_workspace_root(raw: &Path) -> PathBuf {
     strip_windows_verbatim(canonical)
 }
 
-fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
+/// Strip Windows `\\?\` verbatim prefixes while preserving UNC network paths
+/// (`\\?\UNC\server\share` -> `\\server\share`).
+pub fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+    if s.len() >= 8 && s[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{}", &s[8..]))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
         PathBuf::from(stripped)
     } else {
         path
@@ -662,5 +672,53 @@ mod tests {
         let third = session.index_file(&file).await.unwrap();
         assert!(!third.skipped_unchanged);
         assert_eq!(third.functions, 1);
+
+        // Verify workspace-relative POSIX NodeId & SourceLocation.file
+        let node = session.graph.resolve_first_symbol("stable", None).unwrap();
+        assert_eq!(node.location.file.to_string_lossy(), "src/cached.rs");
+        assert_eq!(node.id.0, "src/cached.rs::Function::stable");
+        assert_eq!(session.graph.resolve_disk_path(&node.location.file), file);
+    }
+
+    #[test]
+    fn test_strip_windows_verbatim_preserves_unc_paths() {
+        assert_eq!(
+            strip_windows_verbatim(PathBuf::from(r"\\?\C:\Project\CHRONOS-AGENT")),
+            PathBuf::from(r"C:\Project\CHRONOS-AGENT")
+        );
+        assert_eq!(
+            strip_windows_verbatim(PathBuf::from(r"\\?\UNC\fileserver\share\repo")),
+            PathBuf::from(r"\\fileserver\share\repo")
+        );
+        assert_eq!(
+            strip_windows_verbatim(PathBuf::from(r"\\?\unc\fileserver\share\repo")),
+            PathBuf::from(r"\\fileserver\share\repo")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_readonly_evict_file_makes_zero_disk_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("src").join("ro.rs");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "pub fn ro_fn() -> i32 { 1 }\n").unwrap();
+
+        {
+            let mut rw = WorkspaceSession::open(dir.path().to_path_buf(), false).unwrap();
+            rw.index_file(&file).await.unwrap();
+        }
+        let db_path = dir.path().join(".chronos").join("graph.kuzu");
+        let mut ro = WorkspaceSession::open(dir.path().to_path_buf(), true).unwrap();
+        assert!(ro.graph.resolve_first_symbol("ro_fn", None).is_some());
+        let mtime_before = std::fs::metadata(&db_path).unwrap().modified().unwrap();
+        ro.evict_file(&file);
+        assert!(ro.graph.resolve_first_symbol("ro_fn", None).is_none());
+        let mtime_after = std::fs::metadata(&db_path).unwrap().modified().unwrap();
+        assert_eq!(mtime_before, mtime_after, "evict_file must not write to disk in --readonly");
+        drop(ro);
+
+        // Persisted DB still contains ro_fn because --readonly did not persist the eviction
+        let reopened = WorkspaceSession::open(dir.path().to_path_buf(), true).unwrap();
+        assert!(reopened.graph.resolve_first_symbol("ro_fn", None).is_some());
     }
 }

@@ -1,5 +1,6 @@
 use super::super::schema::{
-    ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, NodeId, NodeKind, SourceLocation,
+    ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, EdgeProvenance, NodeId, NodeKind,
+    SourceLocation,
 };
 
 fn add_fn_with_loop_depth(graph: &mut ChronosGraph, name: &str, own_loop_depth: u32) -> NodeId {
@@ -28,6 +29,7 @@ fn add_call_edge(graph: &mut ChronosGraph, from: &NodeId, to: &NodeId, call_loop
                 call_site_lines: vec![10],
                 call_loop_depth,
                 coverage_traced: false,
+                provenance: EdgeProvenance::Ast,
             },
         )
         .expect("call edge insertion should succeed");

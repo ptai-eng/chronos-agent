@@ -259,7 +259,7 @@ impl ChronosGraph {
         if q.is_empty() {
             return Vec::new();
         }
-        let hint_norm = file_hint.map(|h| h.replace('\\', "/"));
+        let hint_norm = file_hint.map(|h| self.normalize_file_path(std::path::Path::new(h)));
 
         // Support Serena-style slash paths (`ClassName/methodName`, `ClassName/*`, or `module/symbol`)
         let (parent_filter, leaf_name) = if let Some((parent, leaf)) = q.rsplit_once('/') {
@@ -277,7 +277,10 @@ impl ChronosGraph {
                     let candidate = &self.graph[idx];
                     let cand_file = candidate.location.file.to_string_lossy().replace('\\', "/");
                     if let Some(ref hint) = hint_norm {
-                        if !cand_file.ends_with(hint) && !cand_file.contains(hint) {
+                        if !cand_file.ends_with(hint)
+                            && !cand_file.contains(hint)
+                            && !hint.ends_with(&cand_file)
+                        {
                             continue;
                         }
                     }
@@ -302,7 +305,10 @@ impl ChronosGraph {
         for node in self.graph.node_weights() {
             let file_norm = node.location.file.to_string_lossy().replace('\\', "/");
             if let Some(ref hint) = hint_norm {
-                if !file_norm.ends_with(hint) && !file_norm.contains(hint) {
+                if !file_norm.ends_with(hint)
+                    && !file_norm.contains(hint)
+                    && !hint.ends_with(&file_norm)
+                {
                     continue;
                 }
             }

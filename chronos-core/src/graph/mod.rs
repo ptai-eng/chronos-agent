@@ -19,6 +19,8 @@ pub mod query;
 pub mod resolver;
 mod resolver_index;
 pub mod schema;
+pub mod store;
 
 pub use persistent::GraphRepository;
-pub use schema::{ChronosGraph, EdgeKind, NodeId, NodeKind};
+pub use schema::{ChronosGraph, EdgeKind, EdgeProvenance, NodeId, NodeKind};
+pub use store::{GraphStore, SqliteGraphStore, StoreError};

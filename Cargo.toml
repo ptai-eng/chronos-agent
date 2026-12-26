@@ -53,6 +53,7 @@ notify = "6"
 clap = { version = "4", features = ["derive"] }
 
 kuzu = "0.11.3"
+rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite", "hooks", "limits"] }
 
 # Hashing
 xxhash-rust = { version = "0.8", features = ["xxh64"] }

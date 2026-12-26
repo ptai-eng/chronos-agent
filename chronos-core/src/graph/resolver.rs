@@ -5,25 +5,45 @@
 
 use chrono::Utc;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::ast::ts_parser::{CallKind, ParsedModule};
 
 pub use super::external_calls::normalize_http_route;
 use super::resolver_index::{CallResolution, CandidateIndex};
-use super::schema::{ChronosEdge, ChronosGraph, EdgeKind, NodeId, PendingCallRef};
+use super::schema::{
+    rewrite_node_id_file, ChronosEdge, ChronosGraph, EdgeKind, EdgeProvenance, NodeId,
+    PendingCallRef,
+};
 
 impl ChronosGraph {
     /// Ingest all symbols, imports, type hints, and pending calls from `parsed` WITHOUT
     /// triggering cross-file resolution. Intended for bulk workspace indexing loops followed
     /// by a single `resolve_pending_calls_and_routes()` pass (eliminating O(F^2) parse bias).
     pub fn ingest_parsed_module_deferred(&mut self, parsed: &ParsedModule) -> usize {
+        let file_norm = self.normalize_file_path(&parsed.file_path);
+        let rel_path = PathBuf::from(&file_norm);
+        let mut id_remap: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut module_caller_map: HashMap<String, NodeId> = HashMap::new();
+
         let mut inserted = 0usize;
-        for node in parsed.all_nodes() {
-            self.add_node(node.clone());
+        for raw_node in parsed.all_nodes() {
+            let mut node = raw_node.clone();
+            let old_id = node.id.clone();
+            let new_id = rewrite_node_id_file(&old_id, &node.kind, &node.name, &file_norm);
+            node.id = new_id.clone();
+            node.location.file = rel_path.clone();
+
+            id_remap.insert(old_id, new_id.clone());
+            module_caller_map.insert(node.name.clone(), new_id.clone());
+            if !node.qualified_name.is_empty() {
+                module_caller_map.insert(node.qualified_name.clone(), new_id);
+            }
+
+            self.add_node(node);
             inserted += 1;
         }
 
-        let file_norm = parsed.file_path.to_string_lossy().replace('\\', "/");
         if !parsed.import_refs.is_empty() {
             self.file_imports
                 .insert(file_norm.clone(), parsed.import_refs.clone());
@@ -33,33 +53,36 @@ impl ChronosGraph {
                 .insert(file_norm.clone(), parsed.struct_fields.clone());
         }
         if !parsed.local_types.is_empty() {
+            let remapped_locals = parsed
+                .local_types
+                .iter()
+                .map(|(cid, var, ty)| {
+                    let mapped_id = id_remap.get(cid).cloned().unwrap_or_else(|| cid.clone());
+                    (mapped_id, var.clone(), ty.clone())
+                })
+                .collect();
             self.file_local_types
-                .insert(file_norm.clone(), parsed.local_types.clone());
+                .insert(file_norm.clone(), remapped_locals);
         }
         if parsed.unresolved_call_sites > 0 {
             self.parser_unresolved_by_file
                 .insert(file_norm.clone(), parsed.unresolved_call_sites);
         }
 
-        let mut module_caller_map: HashMap<String, NodeId> = HashMap::new();
-        for node in parsed.all_nodes() {
-            module_caller_map.insert(node.name.clone(), node.id.clone());
-            if !node.qualified_name.is_empty() {
-                module_caller_map.insert(node.qualified_name.clone(), node.id.clone());
-            }
-        }
-
         for call_ref in &parsed.call_refs {
             let caller_id = call_ref
                 .caller_id
-                .clone()
+                .as_ref()
+                .map(|id| id_remap.get(id).cloned().unwrap_or_else(|| id.clone()))
                 .filter(|id| self.node_index.contains_key(id))
                 .or_else(|| module_caller_map.get(&call_ref.caller_name).cloned());
             if let Some(caller_id) = caller_id {
+                let mut cr = call_ref.clone();
+                cr.caller_id = Some(caller_id.clone());
                 self.pending_call_refs.push(PendingCallRef {
                     caller_id,
                     file_norm: file_norm.clone(),
-                    call_ref: call_ref.clone(),
+                    call_ref: cr,
                 });
             }
         }
@@ -108,6 +131,7 @@ impl ChronosGraph {
                                     call_site_lines: vec![cr.call_site_line],
                                     call_loop_depth: cr.enclosing_loop_depth,
                                     coverage_traced: index.test_ids.contains(caller),
+                                    provenance: EdgeProvenance::Ast,
                                 };
                                 if self.add_edge(caller, target_id, edge).is_ok() {
                                     edges_added += 1;
@@ -137,6 +161,7 @@ impl ChronosGraph {
                         call_site_lines: vec![cr.call_site_line],
                         call_loop_depth: cr.enclosing_loop_depth,
                         coverage_traced: index.test_ids.contains(caller),
+                        provenance: EdgeProvenance::Ast,
                     };
                     if self.add_edge(caller, &callee, call_edge).is_ok() {
                         edges_added += 1;
@@ -152,6 +177,7 @@ impl ChronosGraph {
                                 call_site_lines: vec![cr.call_site_line],
                                 call_loop_depth: cr.enclosing_loop_depth,
                                 coverage_traced: true,
+                                provenance: EdgeProvenance::Ast,
                             },
                         );
                     }

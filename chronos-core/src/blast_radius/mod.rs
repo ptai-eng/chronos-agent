@@ -18,6 +18,6 @@ pub mod markdown_glance;
 pub mod sarif;
 pub mod visualizer;
 
-pub use coverage::CoverageReport;
+pub use coverage::{CoverageReport, EdgeProvenanceCounts};
 pub use diff_report::{DiffExportPayload, FailThreshold};
 pub use impact_matrix::{BlastRadiusReport, ImpactAnalyzer, RiskZone};
