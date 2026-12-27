@@ -11,8 +11,21 @@ env:
 
 jobs:
   test-suite:
-    name: Rust Workspace Tests & Clippy
+    name: Rust Workspace (${{ matrix.label }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: default
+            cargo_flags: ''
+            run_surface_checks: true
+          - label: no-default-features
+            cargo_flags: '--no-default-features'
+            run_surface_checks: false
+          - label: all-features
+            cargo_flags: '--all-features'
+            run_surface_checks: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -20,6 +33,7 @@ jobs:
           fetch-depth: 0
 
       - name: Verify cross-package version parity
+        if: matrix.run_surface_checks
         run: python3 scripts/check_version_sync.py
 
       - name: Install Rust toolchain
@@ -29,14 +43,20 @@ jobs:
 
       - name: Cache Cargo registry and target directory
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.label }}
 
-      - name: Run Clippy lints
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run Clippy lints (${{ matrix.label }})
+        run: cargo clippy --workspace --all-targets ${{ matrix.cargo_flags }} -- -D warnings
 
-      - name: Run full workspace unit, integration & KuzuDB persistence tests
-        run: cargo test --workspace
+      - name: Run SQLite GraphStore, 7-layer sandbox & migration tests (${{ matrix.label }})
+        run: cargo test -p chronos-core ${{ matrix.cargo_flags }} --test store_equivalence_test --test sqlite_sandbox_test --test store_migration_test
+
+      - name: Run full workspace unit & integration tests (${{ matrix.label }})
+        run: cargo test --workspace ${{ matrix.cargo_flags }}
 
       - name: Verify OpenAI Function Calling & Responses API Schema Export
+        if: matrix.run_surface_checks
         run: |
           cargo run --bin chronos -- schema --format openai > /tmp/openai_schema.json
           cargo run --bin chronos -- schema --format responses > /tmp/responses_schema.json
@@ -46,6 +66,7 @@ jobs:
           test -s /tmp/AGENTS.generated.md
 
       - name: Validate OASIS SARIF 2.1.0 & <2MB Offline HTML Export
+        if: matrix.run_surface_checks
         run: |
           set -euo pipefail
           cargo run --bin chronos -- diff --range HEAD~1...HEAD --format sarif -o /tmp/diff.sarif
@@ -53,6 +74,71 @@ jobs:
           python3 -m pip install --quiet jsonschema
           python3 -c "import json, jsonschema; s=json.load(open('chronos-core/tests/fixtures/sarif-schema-2.1.0.json')); d=json.load(open('/tmp/diff.sarif')); jsonschema.validate(d, s); print('SARIF 2.1.0 OK, results:', len(d['runs'][0]['results']))"
           test "$(wc -c < /tmp/arch.html)" -lt 2097152
+
+  clean-release-build-timing:
+    name: Clean Release Build Timing (>= 3x vs v1.10.0 baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Pre-fetch Cargo crates (excluded from compile timer)
+        run: cargo fetch --locked
+
+      - name: Measure uncached clean release build vs v1.10.0 baseline (600.95s)
+        env:
+          CARGO_TARGET_DIR: /tmp/chronos-clean-release-target
+          BASELINE_SEC: '600.95'
+          TARGET_MAX_SEC: '200.3'
+        run: |
+          set -euo pipefail
+          rm -rf "$CARGO_TARGET_DIR"
+          start_ts=$(python3 -c 'import time; print(f"{time.monotonic():.6f}")')
+          cargo build --release --locked -p chronos-cli -p chronos-mcp
+          end_ts=$(python3 -c 'import time; print(f"{time.monotonic():.6f}")')
+          cli_bytes=$(wc -c < "$CARGO_TARGET_DIR/release/chronos" | tr -d ' ')
+          mcp_bytes=$(wc -c < "$CARGO_TARGET_DIR/release/chronos-mcp" | tr -d ' ')
+          python3 - "$start_ts" "$end_ts" "$BASELINE_SEC" "$TARGET_MAX_SEC" "$cli_bytes" "$mcp_bytes" <<'PY'
+          import os
+          import sys
+
+          start_ts, end_ts, baseline_s, target_s, cli_b, mcp_b = sys.argv[1:7]
+          elapsed = float(end_ts) - float(start_ts)
+          baseline = float(baseline_s)
+          target = float(target_s)
+          speedup = baseline / elapsed if elapsed > 0 else 0.0
+          passed = elapsed <= target
+          status = "PASS (>= 3.0x)" if passed else "WARN (> 200.3s target)"
+          cli_mb = int(cli_b) / (1024 * 1024)
+          mcp_mb = int(mcp_b) / (1024 * 1024)
+
+          print(
+              f"clean_release_build_sec={elapsed:.2f}s | baseline={baseline:.2f}s | "
+              f"target<={target:.1f}s | speedup={speedup:.2f}x | status={status}"
+          )
+          if not passed:
+              print(
+                  f"::warning::Uncached clean release build ({elapsed:.2f}s, {speedup:.2f}x) "
+                  f"exceeded the >=3x target ({target:.1f}s vs {baseline:.2f}s v1.10.0 baseline)."
+              )
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("### Clean (Uncached) Release Build Timing\n\n")
+                  fh.write("| Metric | Value |\n")
+                  fh.write("| :--- | ---: |\n")
+                  fh.write(f"| Clean release build | {elapsed:.2f}s |\n")
+                  fh.write(f"| v1.10.0 baseline | {baseline:.2f}s |\n")
+                  fh.write(f"| Target (>= 3x faster) | <= {target:.1f}s |\n")
+                  fh.write(f"| Measured speedup | {speedup:.2f}x ({status}) |\n")
+                  fh.write(f"| `chronos` release binary | {cli_mb:.2f} MiB ({cli_b} B) |\n")
+                  fh.write(f"| `chronos-mcp` release binary | {mcp_mb:.2f} MiB ({mcp_b} B) |\n")
+          PY
 
   action-tests:
     name: GitHub Action (Node 24) Security & Bundle Freshness Tests

@@ -1,6 +1,6 @@
 # CHRONOS-AGENT — Universal Multi-Agent & CLI Ecosystem Guide
 
-`chronos-mcp` speaks standard **MCP JSON-RPC 2.0 (`2025-11-25` / `2024-11-05`)** over `stdio`, `chronos init` auto-scaffolds native rules/skills/plugins/MCP configs from the 5D Knowledge Graph, and `chronos schema` exports strict tool schemas for **OpenAI Responses API**, **OpenAI Function Calling**, **Anthropic Claude API**, and **Google Gemini / Antigravity**.
+`chronos-mcp` speaks standard **MCP JSON-RPC 2.0 (`2025-11-25` / `2024-11-05`)** over `stdio`, persists the 5D Knowledge Graph in **SQLite WAL/FTS5** (`.chronos/graph.db`) via a **streaming parallel indexer** and repeatable **SCIP ingest** (`chronos index --scip`), exposes a **7-layer read-only SQL sandbox**, auto-scaffolds native rules/skills/plugins/MCP configs via `chronos init`, and exports strict schemas for **OpenAI Responses API**, **OpenAI Function Calling**, **Anthropic Claude API**, and **Google Gemini / Antigravity** via `chronos schema`.
 
 ---
 
@@ -141,9 +141,26 @@ chronos init --client cline      # Generates .clinerules
 
 ---
 
-## 7. Multi-Provider AI SDK Schema Exporter (`chronos schema`)
+## 7. Streaming Parallel Indexing, Repeatable SCIP Ingest & Read-Only SQL Queries
 
-Building a custom agent with the **OpenAI Agents SDK**, **Anthropic Claude SDK**, or **Google Gemini / Vertex AI SDK**? Export all 11 CHRONOS tools in your provider's exact JSON schema format:
+Build or refresh the portable SQLite WAL/FTS5 graph cache (`.chronos/graph.db`) directly from the CLI and optionally layer one or more SCIP semantic indexes (repeatable `--scip` flag):
+
+```bash
+# Streaming parallel index (respects .gitignore / .chronosignore):
+chronos index --workspace .
+
+# Overlay repeatable SCIP indexes (e.g. monorepo packages):
+chronos index --workspace . --scip packages/api/index.scip --scip packages/web/index.scip
+
+# Query .chronos/graph.db through the 7-layer read-only SQL sandbox:
+chronos query "SELECT name, file, fan_in FROM nodes WHERE kind = 'Function' ORDER BY fan_in DESC LIMIT 10"
+```
+
+---
+
+## 8. Multi-Provider AI SDK Schema Exporter (`chronos schema`)
+
+Building a custom agent with the **OpenAI Agents SDK**, **Anthropic Claude SDK**, or **Google Gemini / Vertex AI SDK**? Export all 14 canonical CHRONOS tools in your provider's exact JSON schema format:
 
 ```bash
 # OpenAI Responses API (strict: true):
@@ -164,13 +181,13 @@ chronos schema --format mcp > mcp_tools.json
 
 ---
 
-## 8. Smoke-Testing the MCP Server Over `stdio`
+## 9. Smoke-Testing the MCP Server Over `stdio`
 
 ```bash
 # 1. Initialize handshake
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootPath":"."}}' | chronos-mcp
 
-# 2. List all 11 registered MCP tools
+# 2. List all 14 registered MCP tools
 echo '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | chronos-mcp
 
 # 3. Synthesize Antigravity / Claude / Codex rules via MCP

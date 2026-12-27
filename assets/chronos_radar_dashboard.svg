@@ -53,7 +53,7 @@
   <line x1="36" y1="432" x2="284" y2="432" stroke="#262936" stroke-width="1"/>
   <text x="36" y="456" fill="#8b92a5" font-size="9" font-weight="600" font-family="'Geist Mono', Consolas, monospace" letter-spacing="0.12em">SANDBOX ISOLATION</text>
   <text x="36" y="476" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">node_modules -&gt; Junction Linked</text>
-  <text x="36" y="494" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">KuzuDB Sync  -&gt; 1,110 nodes / 4,109 edges</text>
+  <text x="36" y="494" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">graph.db WAL -&gt; 1,110 nodes / 4,109 edges</text>
   <text x="36" y="512" fill="#8b92a5" font-size="9" font-family="'Geist Mono', Consolas, monospace">_meta.provenance.untrusted_content = true</text>
 
   <!-- Center Panel: Interactive Blast-Radius Dependency Topology -->

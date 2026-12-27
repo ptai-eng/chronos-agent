@@ -1,4 +1,9 @@
-"""Verify release version parity across all 7 manifests (Cargo.toml, npm, VS Code, server.json, Dockerfile, action.yml, action/package.json)."""
+"""Verify release version parity across all release manifests and bundled action sources.
+
+Checked surfaces: Cargo.toml, npm/chronos-mcp/package.json, chronos-vscode/package.json,
+server.json, Dockerfile, action/action.yml, action/package.json, action/src/index.js,
+and action/dist/index.js.
+"""
 
 from __future__ import annotations
 
@@ -30,6 +35,8 @@ def main() -> int:
     action_pkg = json.loads(
         (ROOT / "action" / "package.json").read_text(encoding="utf-8")
     )
+    action_src = (ROOT / "action" / "src" / "index.js").read_text(encoding="utf-8")
+    action_dist = (ROOT / "action" / "dist" / "index.js").read_text(encoding="utf-8")
 
     errors: list[str] = []
     if pkg.get("version") != cargo_ver:
@@ -73,13 +80,33 @@ def main() -> int:
             f"action/package.json version={action_pkg.get('version')} != Cargo.toml {cargo_ver}"
         )
 
+    src_m = re.search(
+        r"""getInput\(\s*['"]version['"]\s*,\s*[\w$]+\s*\)\s*\|\|\s*['"]v([^'"]+)['"]""",
+        action_src,
+    )
+    action_src_ver = src_m.group(1) if src_m else None
+    if action_src_ver != cargo_ver:
+        errors.append(
+            f"action/src/index.js fallback version=v{action_src_ver} != v{cargo_ver}"
+        )
+
+    dist_m = re.search(
+        r"""\(\s*['"]version['"]\s*,\s*[\w$]+\s*\)\s*\|\|\s*['"]v([^'"]+)['"]""",
+        action_dist,
+    )
+    action_dist_ver = dist_m.group(1) if dist_m else None
+    if action_dist_ver != cargo_ver:
+        errors.append(
+            f"action/dist/index.js bundled fallback version=v{action_dist_ver} != v{cargo_ver} (run `npm run build` in action/)"
+        )
+
     if errors:
         for e in errors:
             print(f"VERSION MISMATCH: {e}", file=sys.stderr)
         return 1
 
     print(
-        f"version_sync_ok: Cargo.toml == npm/package.json == chronos-vscode/package.json == server.json == Dockerfile == action/action.yml == action/package.json ({cargo_ver})"
+        f"version_sync_ok: Cargo.toml == npm/package.json == chronos-vscode/package.json == server.json == Dockerfile == action/action.yml == action/package.json == action/src/index.js == action/dist/index.js ({cargo_ver})"
     )
     return 0
 
