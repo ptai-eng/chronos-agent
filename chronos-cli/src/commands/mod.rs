@@ -4,6 +4,7 @@ pub mod export;
 pub mod git_diff;
 pub mod glance;
 pub mod graph;
+pub mod index;
 pub mod lsp_hydrate;
 pub mod mcp_info;
 pub mod status;

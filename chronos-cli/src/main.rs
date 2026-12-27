@@ -134,6 +134,30 @@ enum Commands {
         #[arg(short, long)]
         watch: Option<PathBuf>,
     },
+    /// Run the streaming parallel 5D workspace indexer (and optional repeatable SCIP overlay)
+    Index {
+        /// Repeatable SCIP index file(s) to overlay onto the graph (requires `--features scip`)
+        #[arg(long = "scip")]
+        scip: Vec<PathBuf>,
+        /// Force full re-parse of all files, bypassing mtime/size and xxHash64 cache
+        #[arg(long)]
+        force: bool,
+        /// Maximum supported source files to index (default: 100000)
+        #[arg(long, default_value_t = chronos_core::indexer::DEFAULT_MAX_FILES)]
+        max_files: usize,
+        /// Maximum file size in bytes before skipping (default: 2097152 = 2 MiB)
+        #[arg(long, default_value_t = chronos_core::indexer::DEFAULT_MAX_FILE_BYTES)]
+        max_file_bytes: u64,
+        /// Worker thread count for parallel AST parsing (defaults to Rayon / RAYON_NUM_THREADS)
+        #[arg(long)]
+        threads: Option<usize>,
+        /// Skip Git temporal co-change mining
+        #[arg(long)]
+        no_git: bool,
+        /// Output structured JSON report
+        #[arg(long)]
+        json: bool,
+    },
     /// Execute a sandboxed Read-Only SQLite SQL query against the embedded 5D Code Graph
     Query {
         /// Read-Only SQLite SQL query string (SELECT or WITH RECURSIVE ... SELECT)
@@ -382,23 +406,25 @@ enum Commands {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(Box::pin(fut))
+}
+
+fn main() -> Result<()> {
     let cli = Cli::parse();
 
     let log_level = if cli.verbose { Level::DEBUG } else { Level::WARN };
     let subscriber = FmtSubscriber::builder().with_max_level(log_level).finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
-    let workspace_raw = cli
-        .workspace
-        .canonicalize()
-        .unwrap_or_else(|_| cli.workspace.clone());
-    let workspace = PathBuf::from(workspace_raw.to_string_lossy().trim_start_matches(r"\\?\"));
+    let workspace = chronos_core::session::normalize_workspace_root(&cli.workspace);
 
     match cli.command {
         Commands::Audit { file, strict, test_cmd } => {
-            commands::audit::run(workspace, file, strict, test_cmd).await
+            run_async(commands::audit::run(workspace, file, strict, test_cmd))
         }
         Commands::Diff {
             staged,
@@ -466,12 +492,30 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Commands::Glance { file, symbol } => commands::glance::run(workspace, file, symbol).await,
+        Commands::Glance { file, symbol } => run_async(commands::glance::run(workspace, file, symbol)),
         Commands::Graph { files, query, symbol } => {
-            commands::graph::run(workspace, files, query, symbol).await
+            run_async(commands::graph::run(workspace, files, query, symbol))
         }
         Commands::Mcp { client } => commands::mcp_info::run(client),
-        Commands::Status { watch } => commands::status::run(workspace, watch).await,
+        Commands::Status { watch } => run_async(commands::status::run(workspace, watch)),
+        Commands::Index {
+            scip,
+            force,
+            max_files,
+            max_file_bytes,
+            threads,
+            no_git,
+            json,
+        } => commands::index::run(
+            workspace,
+            scip,
+            force,
+            max_files,
+            max_file_bytes,
+            threads,
+            no_git,
+            json,
+        ),
         Commands::Query { sql, files, max_rows } => {
             commands::workspace_ops::run_query(workspace, sql, files, max_rows)
         }
@@ -530,19 +574,17 @@ async fn main() -> Result<()> {
             json,
         ),
         Commands::Edit { symbol, file, op, code, code_file, dry_run, force, json } => {
-            commands::workspace_ops::run_edit(
+            run_async(commands::workspace_ops::run_edit(
                 workspace, symbol, file, op, code, code_file, dry_run, force, json,
-            )
-            .await
+            ))
         }
         Commands::Rename { symbol, new_name, file, dry_run, lsp, force, json } => {
-            commands::workspace_ops::run_rename(
+            run_async(commands::workspace_ops::run_rename(
                 workspace, symbol, new_name, file, dry_run, lsp, force, json,
-            )
-            .await
+            ))
         }
         Commands::Delete { symbol, file, dry_run, force, json } => {
-            commands::workspace_ops::run_delete(workspace, symbol, file, dry_run, force, json).await
+            run_async(commands::workspace_ops::run_delete(workspace, symbol, file, dry_run, force, json))
         }
         Commands::Eval { script, readonly, json } => {
             commands::workspace_ops::run_eval(workspace, script, readonly, json)
@@ -550,7 +592,7 @@ async fn main() -> Result<()> {
         Commands::Repl { readonly } => commands::workspace_ops::run_repl(workspace, readonly),
         Commands::Hook { event, client } => commands::workspace_ops::run_hook(event, client),
         Commands::LspHydrate { file, symbol, lang, timeout, json } => {
-            commands::lsp_hydrate::run(workspace, file, symbol, lang, timeout, json).await
+            run_async(commands::lsp_hydrate::run(workspace, file, symbol, lang, timeout, json))
         }
     }
 }
@@ -640,6 +682,37 @@ mod tests {
                 min_cochange: 70,
                 ..
             }
+        ));
+
+        let index_cmd = Cli::try_parse_from([
+            "chronos",
+            "index",
+            "--scip",
+            "rust.scip",
+            "--scip",
+            "ts.scip",
+            "--force",
+            "--max-files",
+            "50000",
+            "--max-file-bytes",
+            "1048576",
+            "--threads",
+            "4",
+            "--no-git",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            index_cmd.command,
+            Commands::Index {
+                force: true,
+                max_files: 50_000,
+                max_file_bytes: 1_048_576,
+                threads: Some(4),
+                no_git: true,
+                json: true,
+                ref scip,
+            } if scip.len() == 2
         ));
 
         let query = Cli::try_parse_from([

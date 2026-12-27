@@ -14,14 +14,14 @@ use crate::{
     },
     contract::{broker::ContractEvent, ContractEngine},
     graph::{
-        git_coupling::{ingest_git_co_changes, mine_git_co_changes},
         schema::ChronosGraph,
         store::{
-            build_file_hash_record, compute_bytes_xxhash64, compute_file_xxhash64, FileDelta,
-            FileHashRecord, GraphPersistBatch, GraphStore, MigrationReport, QueryRequest,
-            QueryResult, SqliteGraphStore, StoreError, DEFAULT_IN_MEMORY_SNAPSHOT_MAX_NODES,
+            build_file_hash_record, compute_file_xxhash64, FileDelta, FileHashRecord,
+            GraphPersistBatch, GraphStore, MigrationReport, QueryRequest, QueryResult,
+            SqliteGraphStore, StoreError, DEFAULT_IN_MEMORY_SNAPSHOT_MAX_NODES,
         },
     },
+    indexer::{run_streaming_index, IndexOptions, IndexReport},
     script::{ScriptEngine, ScriptEvalOutcome, ScriptProfile},
     telemetry::{
         adapter::TelemetrySession,
@@ -37,7 +37,7 @@ use paths::resolve_nonexistent_within_workspace;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
@@ -345,31 +345,31 @@ impl WorkspaceSession {
         ScriptEngine::eval(self, profile, script)
     }
 
+    /// Run the full 5-stage streaming parallel indexer with explicit options (`chronos index`).
+    pub fn index_workspace(&mut self, opts: &IndexOptions) -> Result<IndexReport> {
+        run_streaming_index(self, opts)
+    }
+
     /// Ensure the workspace (or an optional scoped subdirectory/file) is indexed incrementally.
     pub fn ensure_indexed(
         &mut self,
         scope: Option<&Path>,
         max_files: usize,
     ) -> Result<IndexStats> {
-        let full_workspace = scope.is_none();
-        let files = match scope {
-            Some(p) => {
-                let resolved = self.validate_workspace_path(p)?;
-                let mut out = Vec::new();
-                if resolved.is_dir() {
-                    collect_supported_files(&resolved, &mut out, max_files);
-                } else if resolved.exists() && LanguageDispatcher::is_supported(&resolved) {
-                    out.push(resolved);
-                }
-                out
-            }
-            None => {
-                let mut out = Vec::new();
-                collect_supported_files(&self.workspace_root, &mut out, max_files);
-                out
-            }
+        let opts = IndexOptions {
+            scope: scope.map(Path::to_path_buf),
+            max_files,
+            ..Default::default()
         };
-        self.index_file_list(&files, false, full_workspace)
+        let report = run_streaming_index(self, &opts)?;
+        Ok(IndexStats {
+            files_scanned: report.files_scanned,
+            files_reparsed: report.files_reparsed,
+            unchanged_files: report.unchanged_files,
+            total_nodes: report.total_nodes,
+            total_edges: report.total_edges,
+            git_co_change_edges: report.git_co_change_edges,
+        })
     }
 
     /// Index an explicit list of files/directories (used by CLI subcommands with optional `-f` args).
@@ -381,177 +381,19 @@ impl WorkspaceSession {
         if explicit_files.is_empty() {
             return self.ensure_indexed(None, max_files);
         }
-
-        let mut targets = Vec::new();
-        for p in explicit_files {
-            let resolved = if p.is_absolute() {
-                strip_windows_verbatim(p.canonicalize().unwrap_or_else(|_| p.clone()))
-            } else {
-                self.workspace_root.join(p)
-            };
-            if resolved.is_dir() {
-                collect_supported_files(&resolved, &mut targets, max_files);
-            } else if resolved.exists() && LanguageDispatcher::is_supported(&resolved) {
-                targets.push(resolved);
-            }
-        }
-        self.index_file_list(&targets, true, false)
-    }
-
-    fn index_file_list(
-        &mut self,
-        files: &[PathBuf],
-        force_explicit: bool,
-        full_workspace: bool,
-    ) -> Result<IndexStats> {
-        let mut dispatcher = LanguageDispatcher::new()?;
-        let mut files_reparsed = 0usize;
-        let mut unchanged_files = 0usize;
-
-        if !self.readonly {
-            if let Some(store) = self.store.clone() {
-                let persisted_hashes = store.load_file_hashes().unwrap_or_default();
-                let initial_empty = self.graph.node_count() == 0 || persisted_hashes.is_empty();
-                let mut changed_hashes: Vec<(String, FileHashRecord)> = Vec::new();
-                let mut seen_rel: HashSet<String> = HashSet::with_capacity(files.len());
-
-                for f in files {
-                    let clean_p =
-                        strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
-                    let file_rel = self.graph.normalize_file_path(&clean_p);
-                    seen_rel.insert(file_rel.clone());
-
-                    let Ok(raw_bytes) = std::fs::read(&clean_p) else {
-                        continue;
-                    };
-                    let digest = compute_bytes_xxhash64(&raw_bytes);
-                    let is_unchanged = !force_explicit
-                        && !initial_empty
-                        && persisted_hashes
-                            .get(&file_rel)
-                            .is_some_and(|rec| rec.xxhash64 == digest);
-
-                    if is_unchanged {
-                        unchanged_files += 1;
-                        self.last_indexed_hashes.insert(clean_p, digest);
-                        continue;
-                    }
-
-                    let source = String::from_utf8_lossy(&raw_bytes);
-                    if let Ok(parsed) = dispatcher.parse_source(&clean_p, &source) {
-                        self.graph.remove_nodes_for_file(&clean_p);
-                        self.graph.ingest_parsed_module_deferred(&parsed);
-                        files_reparsed += 1;
-                        let rec = build_file_hash_record(file_rel.clone(), &clean_p, digest.clone());
-                        changed_hashes.push((file_rel, rec));
-                        self.last_indexed_hashes.insert(clean_p, digest);
-                    }
-                }
-
-                let mut deleted_rels = Vec::new();
-                if full_workspace {
-                    for old_rel in persisted_hashes.keys() {
-                        if !seen_rel.contains(old_rel) {
-                            let old_abs = self.graph.resolve_disk_path(Path::new(old_rel));
-                            self.graph.remove_nodes_for_file(&old_abs);
-                            self.last_indexed_hashes.remove(&old_abs);
-                            deleted_rels.push(old_rel.clone());
-                        }
-                    }
-                }
-
-                if files_reparsed > 0 || !deleted_rels.is_empty() {
-                    self.graph.resolve_pending_calls_and_routes();
-                    self.mark_dirty();
-                }
-
-                let git_co_change_edges =
-                    ingest_git_co_changes(&mut self.graph, &self.workspace_root, 200);
-                if git_co_change_edges > 0 {
-                    self.mark_dirty();
-                }
-
-                if self.dirty_gen != self.persisted_gen {
-                    let changed_total = changed_hashes.len() + deleted_rels.len();
-                    let use_full_replace = initial_empty
-                        || git_co_change_edges > 0
-                        || changed_total * 4 >= files.len().max(1);
-
-                    let persist_res = if use_full_replace {
-                        let co_changes = mine_git_co_changes(&self.workspace_root, 200);
-                        let all_hashes = self.collect_cached_file_hash_records();
-                        let batch = GraphPersistBatch {
-                            graph: &self.graph,
-                            file_hashes: &all_hashes,
-                            co_changes: (!co_changes.is_empty()).then_some(co_changes.as_slice()),
-                            cochange_head_sha: None,
-                            scip_ingest_meta: None,
-                        };
-                        store.replace_all(&batch)
-                    } else {
-                        let mut deltas = Vec::with_capacity(changed_total);
-                        for (rel, rec) in &changed_hashes {
-                            deltas.push(FileDelta::from_graph(&self.graph, rel.clone(), Some(rec)));
-                        }
-                        for rel in &deleted_rels {
-                            deltas.push(FileDelta::from_graph(&self.graph, rel.clone(), None));
-                        }
-                        store.apply_multi_file_delta(&deltas)
-                    };
-
-                    match persist_res {
-                        Ok(_) => self.mark_persisted(),
-                        Err(e) => warn!("SQLite workspace sync failed: {}", e),
-                    }
-                }
-
-                return Ok(IndexStats {
-                    files_scanned: files.len(),
-                    files_reparsed,
-                    unchanged_files,
-                    total_nodes: self.graph.node_count(),
-                    total_edges: self.graph.edge_count(),
-                    git_co_change_edges,
-                });
-            }
-        }
-
-        // Pure in-memory or `--readonly` path: zero disk writes.
-        if force_explicit || self.graph.node_count() == 0 {
-            for f in files {
-                if let Ok(parsed) = dispatcher.parse_file(f) {
-                    if force_explicit {
-                        self.graph.remove_nodes_for_file(f);
-                    }
-                    self.graph.ingest_parsed_module_deferred(&parsed);
-                    files_reparsed += 1;
-                    if let Ok(h) = compute_file_xxhash64(f) {
-                        let clean_p =
-                            strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
-                        self.last_indexed_hashes.insert(clean_p, h);
-                    }
-                }
-            }
-            if files_reparsed > 0 {
-                self.graph.resolve_pending_calls_and_routes();
-                self.mark_dirty();
-            }
-        } else {
-            unchanged_files = files.len();
-        }
-
-        let git_co_change_edges = ingest_git_co_changes(&mut self.graph, &self.workspace_root, 200);
-        if git_co_change_edges > 0 {
-            self.mark_dirty();
-        }
-
+        let opts = IndexOptions {
+            explicit_files: explicit_files.to_vec(),
+            max_files,
+            ..Default::default()
+        };
+        let report = run_streaming_index(self, &opts)?;
         Ok(IndexStats {
-            files_scanned: files.len(),
-            files_reparsed,
-            unchanged_files,
-            total_nodes: self.graph.node_count(),
-            total_edges: self.graph.edge_count(),
-            git_co_change_edges,
+            files_scanned: report.files_scanned,
+            files_reparsed: report.files_reparsed,
+            unchanged_files: report.unchanged_files,
+            total_nodes: report.total_nodes,
+            total_edges: report.total_edges,
+            git_co_change_edges: report.git_co_change_edges,
         })
     }
 

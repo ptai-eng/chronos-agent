@@ -68,8 +68,11 @@ reqwest = { version = "0.12", features = ["json"] }
 # Timestamps
 chrono = { version = "0.4", features = ["serde"] }
 
-# Rayon for parallel mutation testing
+# Rayon for parallel mutation testing & streaming indexing
 rayon = "1"
+
+# Respectful .gitignore/.chronosignore directory walker
+ignore = "0.4"
 
 # Embedded sandboxed scripting engine (v1.8 5D Script Engine)
 rhai = { version = "1", features = ["serde"] }
