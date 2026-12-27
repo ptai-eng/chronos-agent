@@ -286,6 +286,37 @@ fn assemble_report(mut inputs: AssemblyInputs<'_>) -> VerifyReport {
             coverage.unresolved_calls
         ));
     }
+    if !inputs.selection.unverified_symbols.is_empty() {
+        residual_unknowns.push(format!(
+            "{} changed symbol(s) have no covering tests in graph or fallback tiers",
+            inputs.selection.unverified_symbols.len()
+        ));
+    }
+    if !inputs.selection.unverified_files.is_empty() {
+        residual_unknowns.push(format!(
+            "{} changed file(s) are unsupported by AST indexing and require manual/fallback verification",
+            inputs.selection.unverified_files.len()
+        ));
+    }
+    if has_non_tier1_selection {
+        let tiers = inputs
+            .selection
+            .fallback_tiers_used
+            .iter()
+            .filter(|t| !t.is_tier1())
+            .map(|t| t.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        residual_unknowns.push(format!(
+            "Test selection used non-Tier-1 fallback tier(s): {tiers}"
+        ));
+    }
+    if inputs.selection.truncated {
+        residual_unknowns.push(
+            "Selected test list was truncated by max_tests cap; remaining tests were not executed"
+                .to_string(),
+        );
+    }
     if inputs.config.dry_run {
         residual_unknowns.push("Dry-run mode: planned commands were not executed".to_string());
     }
@@ -306,10 +337,16 @@ fn assemble_report(mut inputs: AssemblyInputs<'_>) -> VerifyReport {
         unresolved_calls: coverage.unresolved_calls,
     });
 
-    if matches!(status, VerifyStatus::Unverified | VerifyStatus::PartialCoverage)
-        && inputs.fallback_commands.is_empty()
-    {
-        inputs.fallback_commands = build_fallback_commands(inputs.workspace_root);
+    if matches!(status, VerifyStatus::Unverified | VerifyStatus::PartialCoverage) {
+        if residual_unknowns.is_empty() {
+            residual_unknowns.push(format!(
+                "Verification status is '{}' because test execution did not fully cover the diff",
+                status.as_str()
+            ));
+        }
+        if inputs.fallback_commands.is_empty() {
+            inputs.fallback_commands = build_fallback_commands(inputs.workspace_root);
+        }
     }
 
     let exit_code = status.exit_code(inputs.config.fail_on_unverified);

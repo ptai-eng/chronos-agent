@@ -1,3 +1,4 @@
+pub mod apply_plan;
 pub mod audit;
 pub mod diff_audit;
 pub mod export;

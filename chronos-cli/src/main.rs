@@ -384,6 +384,8 @@ enum Commands {
     },
     /// Run targeted epistemic verification on changed symbols via graph-traced tests
     Verify(Box<commands::verify::VerifyArgs>),
+    /// Preview or apply a transactional multi-file patch plan atomically
+    ApplyPlan(Box<commands::apply_plan::ApplyPlanArgs>),
     /// Zero-latency (<20ms), fail-open lifecycle hook handler
     Hook {
         /// Hook event name: session-start | post-edit
@@ -533,6 +535,11 @@ fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
                 }
             }
         }
+        Commands::ApplyPlan(args) => match commands::apply_plan::run(workspace, *args) {
+            Ok(0) => Ok(()),
+            Ok(c) => std::process::exit(c),
+            Err(e) => { eprintln!("❌ {e}"); std::process::exit(1); }
+        },
         Commands::Mcp { client } => commands::mcp_info::run(client),
         Commands::Status { watch } => run_async(commands::status::run(workspace, watch)),
         Commands::Index {
