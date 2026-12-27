@@ -153,7 +153,7 @@ pub fn synthesize_target_context(
         AgentTarget::OpenCode => {
             out.push_str("---\n");
             out.push_str(
-                "description: CHRONOS 5D Blast-Radius, Cypher & Super-Mutant Verification Auditor\n",
+                "description: CHRONOS 5D Blast-Radius, SQLite SQL & Super-Mutant Verification Auditor\n",
             );
             out.push_str("mode: subagent\n");
             out.push_str("tools:\n");
@@ -239,6 +239,8 @@ fn append_build_commands(out: &mut String, workspace: &Path) {
     for (label, cmd) in &detected_cmds {
         out.push_str(&format!("- **{label}:** `{cmd}`\n"));
     }
+    out.push_str("- **Streaming Parallel Index & Optional SCIP Ingest (`chronos index`):** `chronos index` (add `--scip <index.scip>` for compiler-exact call edges)\n");
+    out.push_str("- **Read-Only SQLite WAL/FTS5 Graph Query (`chronos query`):** `chronos query \"SELECT name, file, transitive_loop_depth FROM nodes WHERE transitive_loop_depth >= 2 ORDER BY transitive_loop_depth DESC LIMIT 20\"`\n");
     out.push_str("- **1-Call Subagent Context (`chronos explore`):** `chronos explore \"<query>\" --workspace .`\n");
     out.push_str("- **5D Git Diff Blast-Radius Gate (CI / Pre-PR):** `chronos diff --staged --json --ci`\n");
     out.push_str("- **Refresh Multi-Agent Context Files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`):** `chronos init --client all --with-hooks`\n\n");
@@ -246,7 +248,7 @@ fn append_build_commands(out: &mut String, workspace: &Path) {
 
 fn append_4_step_protocol(out: &mut String) {
     out.push_str(
-        "1. **Locate & Read Without Context Bloat:** Call `chronos_explore` (1-call BM25 + verbatim snippets + verification surfaces + 4-angle audit), `chronos_get_architecture`, `chronos_search_graph`, or `chronos_get_snippet` instead of dumping entire files.\n",
+        "1. **Locate & Read Without Context Bloat:** Call `chronos_explore` (1-call BM25 + verbatim snippets + verification surfaces + 4-angle audit), `chronos_get_architecture`, `chronos_search_graph`, `chronos_get_snippet`, or `chronos_query_graph` (7-layer sandboxed read-only SQLite WAL/FTS5 SQL over `nodes`, `edges`, `fts_nodes`, `co_changes`, `file_hashes`, `schema_meta`) instead of dumping entire files.\n",
     );
     out.push_str(
         "2. **Pre-Edit Blast-Radius Check:** Before modifying any function listed in **High-Centrality Hubs** below, call `chronos_blast_radius` (`symbol_name`, `contract_breaking`) to inspect transitive callers, `verification_surfaces`, `structured_findings` (`failure_scenario`), 95% confidence bounds, and Git co-change partners.\n",
@@ -585,5 +587,23 @@ mod tests {
         assert!(files
             .iter()
             .any(|f| f.relative_path == ".cursor/rules/chronos-5d.mdc"));
+
+        for f in &files {
+            let lower = f.content.to_ascii_lowercase();
+            assert!(
+                !lower.contains("kuzu")
+                    && !lower.contains("cypher")
+                    && !lower.contains("graph.kuzu")
+                    && !f.content.contains("4D"),
+                "Stale legacy term in generated template '{}'",
+                f.relative_path
+            );
+        }
+        let skill = files
+            .iter()
+            .find(|f| f.relative_path == ".agents/skills/chronos-agent/SKILL.md")
+            .unwrap();
+        assert!(skill.content.contains("SQLite WAL/FTS5"));
+        assert!(skill.content.contains("chronos index --scip"));
     }
 }
