@@ -21,6 +21,7 @@ pub mod complexity;
 pub mod dispatcher;
 pub mod edit;
 pub mod heuristics;
+pub mod plan;
 pub mod polyglot_parser;
 pub mod py_parser;
 pub mod refactor;
@@ -36,6 +37,10 @@ pub use dispatcher::LanguageDispatcher;
 pub use edit::{
     apply_edits_in_memory, generate_unified_diff, locate_symbol_with_trivia, ByteSpan,
     FreshParsedFile, FreshSymbolSpan, TextEdit,
+};
+pub use plan::{
+    ApplyPlanOutcome, ApplyPlanStatus, PatchOperation, PatchPlanRequest, PlanCommitHook,
+    PlanOperation, PlanOperationKind, RollbackReport,
 };
 pub use refactor::{RefactorAction, RefactorSymbolOutcome, RefactorSymbolRequest, RefSite};
 pub use symbol_editor::{EditOperation, EditSymbolOutcome, EditSymbolRequest};

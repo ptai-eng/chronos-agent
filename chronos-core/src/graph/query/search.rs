@@ -3,12 +3,16 @@
 //! Implements identifier-tokenized BM25 + regex + structural graph search,
 //! verbatim/outline code snippet retrieval, and identifier tokenization helpers.
 
+use crate::ast::dispatcher::LanguageDispatcher;
+use crate::ast::edit::{FreshParsedFile, FreshSymbolSpan};
+use crate::ast::plan::hash::compute_symbol_hash_for_fresh;
 use crate::contract::signature::extract_header_signature;
 use crate::graph::algorithms::PprDirection;
 use crate::graph::schema::{ChronosNode, NodeId, NodeKind, StaticHeuristics};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use super::{GraphQueryEngine, NodeSummary};
 
@@ -65,6 +69,8 @@ pub struct CodeSnippetResult {
     pub end_byte: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_hash: Option<String>,
     pub source_code: String,
     pub pagerank_score: f64,
     pub heuristics: StaticHeuristics,
@@ -375,18 +381,46 @@ impl<'g> GraphQueryEngine<'g> {
         matched: &ChronosNode,
         include_body: bool,
     ) -> Option<CodeSnippetResult> {
+        let mut fresh_cache: HashMap<PathBuf, Option<FreshParsedFile>> = HashMap::new();
+        self.build_snippet_for_node_cached(matched, include_body, &mut fresh_cache)
+    }
+
+    pub(super) fn build_snippet_for_node_cached(
+        &self,
+        matched: &ChronosNode,
+        include_body: bool,
+        fresh_cache: &mut HashMap<PathBuf, Option<FreshParsedFile>>,
+    ) -> Option<CodeSnippetResult> {
         let pagerank = self.graph.compute_pagerank(15, 0.85);
         let pr = pagerank.get(&matched.id).copied().unwrap_or(0.0);
 
         let disk_path = self.graph.resolve_disk_path(&matched.location.file);
-        let disk_content = std::fs::read_to_string(&disk_path).ok();
+        let (fallback_content, symbol_hash) = if matched.kind != NodeKind::File
+            && LanguageDispatcher::is_supported(&disk_path)
+        {
+            let entry = fresh_cache
+                .entry(disk_path.clone())
+                .or_insert_with(|| FreshParsedFile::from_disk(&disk_path).ok());
+            if let Some(fresh) = entry.as_ref() {
+                let sym_hash = find_matching_fresh_symbol(fresh, matched)
+                    .map(|span| compute_symbol_hash_for_fresh(fresh, span));
+                (None, sym_hash)
+            } else {
+                (std::fs::read_to_string(&disk_path).ok(), None)
+            }
+        } else {
+            (std::fs::read_to_string(&disk_path).ok(), None)
+        };
+        let disk_content = fresh_cache
+            .get(&disk_path)
+            .and_then(|opt| opt.as_ref().map(|f| f.source.as_str()))
+            .or(fallback_content.as_deref());
         let signature = disk_content
-            .as_deref()
             .map(|c| extract_header_signature(matched, c))
             .or_else(|| matched.contract_signature.clone());
 
         let source_code = if include_body {
-            if let Some(ref content) = disk_content {
+            if let Some(content) = disk_content {
                 let lines: Vec<&str> = content.lines().collect();
                 let start = matched.location.start_line.saturating_sub(1);
                 let end = matched.location.end_line.min(lines.len()).max(start + 1);
@@ -444,6 +478,7 @@ impl<'g> GraphQueryEngine<'g> {
             start_byte: matched.location.start_byte,
             end_byte: matched.location.end_byte,
             signature,
+            symbol_hash,
             source_code,
             pagerank_score: pr,
             heuristics: matched.heuristics.clone(),
@@ -452,6 +487,30 @@ impl<'g> GraphQueryEngine<'g> {
             covering_tests,
         })
     }
+}
+
+fn find_matching_fresh_symbol<'a>(
+    fresh: &'a FreshParsedFile,
+    matched: &ChronosNode,
+) -> Option<&'a FreshSymbolSpan> {
+    fresh
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.kind == matched.kind
+                && s.qualified_name == matched.qualified_name
+                && s.name == matched.name
+        })
+        .min_by_key(|s| s.declaration_span.start_line.abs_diff(matched.location.start_line))
+        .or_else(|| {
+            fresh
+                .symbols
+                .iter()
+                .filter(|s| s.kind == matched.kind && s.name == matched.name)
+                .min_by_key(|s| s.declaration_span.start_line.abs_diff(matched.location.start_line))
+        })
+        .or_else(|| fresh.resolve_symbol(&matched.qualified_name))
+        .or_else(|| fresh.resolve_symbol(&matched.name))
 }
 
 /// Split `camelCase`, `PascalCase`, `snake_case`, and whitespace into lowercase tokens.
