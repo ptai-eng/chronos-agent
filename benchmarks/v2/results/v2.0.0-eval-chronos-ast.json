@@ -1,0 +1,141 @@
+{
+  "schema_version": "2.0",
+  "workspace": "CHRONOS-AGENT",
+  "scip_index": "chronos-agent.scip",
+  "mode": "ast-only",
+  "dialect": "rust-analyzer",
+  "edge_provenance": {
+    "ast": 2430,
+    "scip": 0,
+    "lsp": 0
+  },
+  "metrics": {
+    "precision": 0.993950971028335,
+    "internal_recall": 0.8665559246954596,
+    "matched_chronos_edges": 3122,
+    "false_chronos_edges": 19,
+    "verifiable_chronos_edges": 3141,
+    "unverifiable_chronos_edges": 48,
+    "in_scope_chronos_edges": 3189,
+    "total_chronos_edges": 3403,
+    "matched_oracle_calls": 3130,
+    "total_oracle_calls": 3612,
+    "internal_fn_defs": 1121,
+    "homonym_false_edges": 19,
+    "homonym_false_edge_share": 1.0
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "load_file_hashes",
+      "false_edges": 3,
+      "homonym_false_edges": 3,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "looks_like_call_site",
+      "false_edges": 3,
+      "homonym_false_edges": 3,
+      "chronos_target_files": [
+        "chronos-eval/src/scip_oracle.rs"
+      ]
+    },
+    {
+      "callee_name": "replace_all",
+      "false_edges": 3,
+      "homonym_false_edges": 3,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "apply_file_delta",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "query_readonly",
+      "false_edges": 2,
+      "homonym_false_edges": 2,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "apply_multi_file_delta",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "checkpoint",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "execute_mutant",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/mutation/arena.rs"
+      ]
+    },
+    {
+      "callee_name": "load_co_changes",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "load_into_graph",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    },
+    {
+      "callee_name": "upsert_telemetry_batch",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "chronos-core/src/graph/store/sqlite.rs"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 1163,
+    "oracle_files": 136,
+    "chronos_files": 156,
+    "shared_files": 136,
+    "oracle_only_files": 0,
+    "chronos_only_files": 20,
+    "out_of_scope_chronos_edges": 214,
+    "verifiable_edge_ratio": 0.9849482596425212
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, dynamic dispatch (dyn Trait / prototype / duck typing), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge records all distinct 1-based call_site_lines per (caller, callee) pair; multiple calls to the same callee on the exact same source line are deduplicated per line.",
+    "48 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "214 CHRONOS edges originated in 20 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

@@ -199,14 +199,11 @@ impl<'a> FileDelta<'a> {
             }
         }
 
-        let mut incident_edges = Vec::new();
-        if !file_node_ids.is_empty() {
-            for (src, dst, edge) in graph.all_edges() {
-                if file_node_ids.contains(&src) || file_node_ids.contains(&dst) {
-                    incident_edges.push((src, dst, edge));
-                }
-            }
-        }
+        let incident_edges = if file_node_ids.is_empty() {
+            Vec::new()
+        } else {
+            graph.incident_edges_for_ids(&file_node_ids)
+        };
 
         Self {
             file_rel,
@@ -237,6 +234,7 @@ pub struct ScipEdgePrune {
 
 /// Atomic SCIP overlay batch applied inside a single WAL transaction.
 pub struct ScipOverlayBatch<'a> {
+    pub upsert_nodes: &'a [(String, ChronosNode)],
     pub node_symbols: &'a [ScipNodeSymbolUpdate],
     pub prune_ast_edges: &'a [ScipEdgePrune],
     pub upsert_edges: &'a [(NodeId, NodeId, ChronosEdge)],

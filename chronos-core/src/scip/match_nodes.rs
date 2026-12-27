@@ -116,6 +116,34 @@ pub(crate) fn match_definition_to_node(
         return Some(node.id.clone());
     }
 
+    // Pass 2: Handle TypeScript overload signatures (SCIP defines at first overload line while
+    // Tree-sitter records the implementation body 1..60 lines below) and minor decorator offsets.
+    let mut best_offset: Option<(u8, u8, usize, usize, &IndexedNodeRef)> = None;
+    for node in candidates {
+        if node.kind == NodeKind::Class || node.short_name != def.short_name {
+            continue;
+        }
+        let is_following = node.start_line >= def.line;
+        let dist = node.start_line.abs_diff(def.line);
+        if (is_following && dist > 60) || (!is_following && dist > 10) {
+            continue;
+        }
+        let owner_bonus = match def.owner_type.as_deref() {
+            Some(owner) if node.qualified_name.contains(owner) || node.name.contains(owner) => 0u8,
+            Some(_) => 1u8,
+            None => 0u8,
+        };
+        let dir_bonus = if is_following { 0u8 } else { 1u8 };
+        let span = node.end_line.saturating_sub(node.start_line);
+        let key = (owner_bonus, dir_bonus, dist, span);
+        if best_offset.is_none_or(|(bo, bd, bdist, bspan, _)| key < (bo, bd, bdist, bspan)) {
+            best_offset = Some((owner_bonus, dir_bonus, dist, span, node));
+        }
+    }
+    if let Some((_, _, _, _, node)) = best_offset {
+        return Some(node.id.clone());
+    }
+
     if let Some(route) = candidates
         .iter()
         .filter(|n| {

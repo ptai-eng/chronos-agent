@@ -1,0 +1,92 @@
+{
+  "schema_version": "2.0",
+  "workspace": "express",
+  "scip_index": "express.scip",
+  "mode": "ast-only",
+  "dialect": "scip-typescript",
+  "edge_provenance": {
+    "ast": 2007,
+    "scip": 0,
+    "lsp": 0
+  },
+  "metrics": {
+    "precision": 0.9333333333333333,
+    "internal_recall": 0.1996996996996997,
+    "matched_chronos_edges": 266,
+    "false_chronos_edges": 19,
+    "verifiable_chronos_edges": 285,
+    "unverifiable_chronos_edges": 2097,
+    "in_scope_chronos_edges": 2382,
+    "total_chronos_edges": 2382,
+    "matched_oracle_calls": 266,
+    "total_oracle_calls": 1332,
+    "internal_fn_defs": 374,
+    "homonym_false_edges": 2,
+    "homonym_false_edge_share": 0.10526315789473684
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "send",
+      "false_edges": 12,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "lib/response.js"
+      ]
+    },
+    {
+      "callee_name": "use",
+      "false_edges": 4,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "lib/application.js"
+      ]
+    },
+    {
+      "callee_name": "resolve",
+      "false_edges": 1,
+      "homonym_false_edges": 1,
+      "chronos_target_files": [
+        "lib/view.js"
+      ]
+    },
+    {
+      "callee_name": "disable",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "lib/application.js"
+      ]
+    },
+    {
+      "callee_name": "express",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "lib/express.js"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 2593,
+    "oracle_files": 142,
+    "chronos_files": 142,
+    "shared_files": 142,
+    "oracle_only_files": 0,
+    "chronos_only_files": 0,
+    "out_of_scope_chronos_edges": 0,
+    "verifiable_edge_ratio": 0.11964735516372796
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, dynamic dispatch (dyn Trait / prototype / duck typing), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge records all distinct 1-based call_site_lines per (caller, callee) pair; multiple calls to the same callee on the exact same source line are deduplicated per line.",
+    "2097 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

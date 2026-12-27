@@ -111,6 +111,13 @@ impl std::fmt::Display for NodeId {
     }
 }
 
+impl std::borrow::Borrow<str> for NodeId {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
 /// The kind of a node in the 4D knowledge graph.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum NodeKind {

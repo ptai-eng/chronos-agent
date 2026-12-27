@@ -112,7 +112,6 @@ CREATE INDEX IF NOT EXISTS idx_nodes_kind_loop ON nodes(kind, transitive_loop_de
 CREATE INDEX IF NOT EXISTS idx_nodes_p99_hot ON nodes(is_hydrated, exec_time_p99 DESC, is_hot_path);
 CREATE INDEX IF NOT EXISTS idx_nodes_scip_symbol ON nodes(scip_symbol) WHERE scip_symbol IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_edges_to_kind ON edges(to_id, kind);
-CREATE INDEX IF NOT EXISTS idx_edges_kind_prov ON edges(kind, provenance);
 CREATE INDEX IF NOT EXISTS idx_co_changes_file_b ON co_changes(file_b);
 ";
 

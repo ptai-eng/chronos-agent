@@ -38,7 +38,7 @@ pub(super) struct CandidateIndex<'a> {
 }
 
 impl<'a> CandidateIndex<'a> {
-    pub(super) fn build(graph: &'a ChronosGraph) -> Self {
+    pub(super) fn build_for_pending(graph: &'a ChronosGraph, pending: &[PendingCallRef]) -> Self {
         let mut by_type_method: HashMap<(String, String), Vec<NodeId>> = HashMap::new();
         let mut free_by_name: HashMap<String, Vec<NodeId>> = HashMap::new();
         let mut by_short_name: HashMap<String, Vec<NodeId>> = HashMap::new();
@@ -47,6 +47,31 @@ impl<'a> CandidateIndex<'a> {
         let mut workspace_types: HashSet<String> = HashSet::new();
         let mut route_to_ids: HashMap<String, Vec<NodeId>> = HashMap::new();
         let mut test_ids: HashSet<NodeId> = HashSet::new();
+
+        let use_narrow_filter = pending.len() <= 256;
+        let mut needed_callees: HashSet<&str> = HashSet::new();
+        let mut needed_callers: HashSet<&NodeId> = HashSet::new();
+        let mut needs_routes = !use_narrow_filter;
+        if use_narrow_filter {
+            for item in pending {
+                needed_callers.insert(&item.caller_id);
+                if item.call_ref.call_kind == CallKind::Route
+                    || item.call_ref.callee_name.starts_with("ROUTE::")
+                {
+                    needs_routes = true;
+                } else {
+                    let s = item
+                        .call_ref
+                        .callee_name
+                        .rsplit(['.', ':'])
+                        .next()
+                        .unwrap_or(&item.call_ref.callee_name);
+                    if !s.is_empty() {
+                        needed_callees.insert(s);
+                    }
+                }
+            }
+        }
 
         let mut global_struct_fields: HashMap<(String, String), String> = HashMap::new();
         let mut sf_keys: Vec<&String> = graph.file_struct_fields.keys().collect();
@@ -71,26 +96,43 @@ impl<'a> CandidateIndex<'a> {
             }
         }
 
-        let mut sorted_nodes = graph.all_nodes();
-        sorted_nodes.sort_unstable_by(|a, b| a.id.0.cmp(&b.id.0));
-
-        for node in sorted_nodes {
-            let fnorm = node.location.file.to_string_lossy().replace('\\', "/");
-            node_file.insert(node.id.clone(), fnorm);
-
+        let mut relevant_nodes = Vec::new();
+        for node in graph.all_nodes() {
             if matches!(node.kind, NodeKind::Class | NodeKind::TypeDefinition) {
                 let short = node.name.rsplit(['.', ':']).next().unwrap_or(&node.name);
                 if !short.is_empty() {
                     workspace_types.insert(short.to_string());
                 }
+                continue;
             }
-
             if !matches!(
                 node.kind,
                 NodeKind::Function | NodeKind::TestCase | NodeKind::ApiRoute
             ) {
                 continue;
             }
+            if use_narrow_filter {
+                if node.kind == NodeKind::TestCase && needed_callers.contains(&node.id) {
+                    test_ids.insert(node.id.clone());
+                }
+                let is_route = needs_routes
+                    && (node.kind == NodeKind::ApiRoute
+                        || node
+                            .contract_signature
+                            .as_deref()
+                            .is_some_and(|s| s.starts_with("ROUTE::")));
+                let short = node.name.rsplit(['.', ':']).next().unwrap_or(&node.name);
+                if !is_route && !needed_callees.contains(short) {
+                    continue;
+                }
+            }
+            relevant_nodes.push(node);
+        }
+        relevant_nodes.sort_unstable_by(|a, b| a.id.0.cmp(&b.id.0));
+
+        for node in relevant_nodes {
+            let fnorm = node.location.file.to_string_lossy().replace('\\', "/");
+            node_file.insert(node.id.clone(), fnorm);
 
             if node.kind == NodeKind::TestCase {
                 test_ids.insert(node.id.clone());

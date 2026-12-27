@@ -5,7 +5,7 @@ use super::{
     schema_ddl::{edge_kind_to_str, init_writer_schema},
     sqlite_codec::{
         bind_and_exec_node, build_safe_fts_query, exec_edge_upsert, exec_telemetry_upsert,
-        row_to_chronos_node, row_to_co_change, row_to_edge_tuple, row_to_file_hash,
+        load_edge_row_into_graph, row_to_chronos_node, row_to_co_change, row_to_file_hash,
         row_to_fts_hit, write_graph_meta_tx, INSERT_NODE_SQL, SEARCH_FTS_SQL, SELECT_EDGES_SQL,
         SELECT_NODES_SQL, UPSERT_CO_CHANGE_SQL, UPSERT_EDGE_GUARDED_SQL, UPSERT_FILE_HASH_SQL,
         UPSERT_TELEMETRY_SQL,
@@ -255,12 +255,22 @@ impl GraphStore for SqliteGraphStore {
                 }
             }
 
+            let node_est: usize = conn
+                .query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get::<_, i64>(0))
+                .unwrap_or(0)
+                .max(0) as usize;
+            let edge_est: usize = conn
+                .query_row("SELECT COUNT(*) FROM edges", [], |r| r.get::<_, i64>(0))
+                .unwrap_or(0)
+                .max(0) as usize;
+            graph.reserve_capacity(node_est, edge_est);
+
             let mut nodes_loaded = 0usize;
             {
                 let mut stmt = conn.prepare(SELECT_NODES_SQL)?;
                 let rows = stmt.query_map([], row_to_chronos_node)?;
                 for row in rows {
-                    graph.add_node(row?);
+                    graph.insert_loaded_node(row?);
                     nodes_loaded += 1;
                 }
             }
@@ -268,15 +278,14 @@ impl GraphStore for SqliteGraphStore {
             let mut edges_loaded = 0usize;
             {
                 let mut stmt = conn.prepare(SELECT_EDGES_SQL)?;
-                let rows = stmt.query_map([], row_to_edge_tuple)?;
-                for row in rows {
-                    if let Some((from_id, to_id, edge)) = row? {
-                        if graph.add_edge(&from_id, &to_id, edge).is_ok() {
-                            edges_loaded += 1;
-                        }
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    if load_edge_row_into_graph(row, graph)? {
+                        edges_loaded += 1;
                     }
                 }
             }
+            graph.finish_bulk_load();
 
             let co_changes_loaded: usize = conn
                 .query_row("SELECT COUNT(*) FROM co_changes", [], |r| r.get::<_, i64>(0))
@@ -423,24 +432,57 @@ impl GraphStore for SqliteGraphStore {
         let mut conn = self.lock_writer()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
+        let incremental_fts = deltas.len() <= 64;
         let mut nodes_written = 0usize;
         let mut edges_written = 0usize;
 
         {
+            let mut sel_fts = tx.prepare_cached(
+                "SELECT seq, name, qualified_name, search_tokens, file, contract_signature \
+                 FROM nodes WHERE file = ?1",
+            )?;
+            let mut del_fts = tx.prepare_cached(
+                "INSERT INTO fts_nodes(fts_nodes, rowid, name, qualified_name, search_tokens, file, contract_signature) \
+                 VALUES('delete', ?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            let mut ins_fts = tx.prepare_cached(
+                "INSERT INTO fts_nodes(rowid, name, qualified_name, search_tokens, file, contract_signature) \
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
             let mut del_nodes = tx.prepare_cached("DELETE FROM nodes WHERE file = ?1")?;
             let mut ins_node = tx.prepare_cached(INSERT_NODE_SQL)?;
             let mut upsert_hash = tx.prepare_cached(UPSERT_FILE_HASH_SQL)?;
             let mut del_hash = tx.prepare_cached("DELETE FROM file_hashes WHERE file = ?1")?;
 
-            // Pass 1: Evict old nodes and insert new nodes for every touched file first,
-            // so cross-file edges between simultaneously edited files satisfy FK constraints.
+            // Pass 1: Evict old nodes (maintaining external-content FTS5 incrementally for small deltas)
+            // and insert new nodes for every touched file first so cross-file edges satisfy FK constraints.
             for delta in deltas {
+                if incremental_fts {
+                    let old_rows: Vec<(i64, String, String, String, String, Option<String>)> = sel_fts
+                        .query_map([&delta.file_rel], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                        })?
+                        .collect::<Result<_, _>>()?;
+                    for (seq, name, qn, tok, file, sig) in old_rows {
+                        del_fts.execute(params![seq, name, qn, tok, file, sig])?;
+                    }
+                }
                 del_nodes.execute([&delta.file_rel])?;
                 let mut sorted_nodes = delta.nodes.clone();
                 sorted_nodes.sort_by(|a, b| a.id.0.cmp(&b.id.0));
                 for node in sorted_nodes {
                     bind_and_exec_node(&mut ins_node, node, &delta.file_rel)?;
                     nodes_written += 1;
+                }
+                if incremental_fts {
+                    let new_rows: Vec<(i64, String, String, String, String, Option<String>)> = sel_fts
+                        .query_map([&delta.file_rel], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                        })?
+                        .collect::<Result<_, _>>()?;
+                    for (seq, name, qn, tok, file, sig) in new_rows {
+                        ins_fts.execute(params![seq, name, qn, tok, file, sig])?;
+                    }
                 }
                 if let Some(rec) = delta.file_hash {
                     upsert_hash.execute(params![
@@ -479,7 +521,9 @@ impl GraphStore for SqliteGraphStore {
             )?;
         }
 
-        tx.execute("INSERT INTO fts_nodes(fts_nodes) VALUES('rebuild')", [])?;
+        if !incremental_fts {
+            tx.execute("INSERT INTO fts_nodes(fts_nodes) VALUES('rebuild')", [])?;
+        }
         tx.commit()?;
 
         Ok(PersistStats {
@@ -496,6 +540,49 @@ impl GraphStore for SqliteGraphStore {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let mut nodes_written = 0usize;
+        if !overlay.upsert_nodes.is_empty() {
+            let mut ins_node = tx.prepare_cached(INSERT_NODE_SQL)?;
+            let mut sel_seq = tx.prepare_cached(
+                "SELECT seq, name, qualified_name, search_tokens, file, contract_signature \
+                 FROM nodes WHERE id = ?1",
+            )?;
+            let mut del_fts = tx.prepare_cached(
+                "INSERT INTO fts_nodes(fts_nodes, rowid, name, qualified_name, search_tokens, file, contract_signature) \
+                 VALUES('delete', ?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            let mut ins_fts = tx.prepare_cached(
+                "INSERT INTO fts_nodes(rowid, name, qualified_name, search_tokens, file, contract_signature) \
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (file_rel, node) in overlay.upsert_nodes {
+                if let Ok((seq, name, qn, tok, file, sig)) = sel_seq.query_row([&node.id.0], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ))
+                }) {
+                    del_fts.execute(params![seq, name, qn, tok, file, sig])?;
+                }
+                bind_and_exec_node(&mut ins_node, node, file_rel)?;
+                if let Ok((seq, name, qn, tok, file, sig)) = sel_seq.query_row([&node.id.0], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ))
+                }) {
+                    ins_fts.execute(params![seq, name, qn, tok, file, sig])?;
+                }
+                nodes_written += 1;
+            }
+        }
         {
             let mut upd_node =
                 tx.prepare_cached("UPDATE nodes SET scip_symbol = ?1 WHERE id = ?2")?;

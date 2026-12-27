@@ -217,19 +217,44 @@ impl TypeScriptParser {
                 self.recurse_children(node, source, module, cjs, file_path, Some(class_name.as_str()), current_fn);
             }
             "public_field_definition" => {
-                if let Some(class_name) = current_class {
+                let mut field_fn_scope: Option<(String, NodeId)> = None;
+                let field_name = get_child_text(node, "name", source);
+                if let (Some(class_name), Some(ref fname)) = (current_class, &field_name) {
                     if !class_name.is_empty() {
-                        if let (Some(field_name), Some(ty_node)) = (
-                            get_child_text(node, "name", source),
-                            node.child_by_field_name("type"),
-                        ) {
+                        if let Some(ty_node) = node.child_by_field_name("type") {
                             if let Some(ty) = extract_ts_type_name(ty_node, source) {
-                                module.struct_fields.push((class_name.to_string(), field_name, ty));
+                                module.struct_fields.push((class_name.to_string(), fname.clone(), ty));
                             }
                         }
                     }
                 }
-                self.recurse_children(node, source, module, cjs, file_path, current_class, current_fn);
+                if let (Some(fname), Some(val_n)) = (field_name, node.child_by_field_name("value")) {
+                    if matches!(val_n.kind(), "arrow_function" | "function_expression") {
+                        let qn = match current_class {
+                            Some(c) if !c.is_empty() => format!("{c}::{fname}"),
+                            _ => fname.clone(),
+                        };
+                        let id = NodeId::new(&file_path.to_string_lossy(), &qn, &NodeKind::Function);
+                        if !module.functions.iter().any(|f| f.id == id) {
+                            let mut fn_node = ChronosNode::new(
+                                id.clone(),
+                                NodeKind::Function,
+                                fname,
+                                qn.clone(),
+                                SourceLocation::from_ts_node(node, file_path),
+                            );
+                            fn_node.heuristics = compute_function_heuristics(val_n, source);
+                            extract_ts_param_types(val_n, source, &id, module);
+                            if let Some(cls) = current_class.filter(|c| !c.is_empty()) {
+                                module.local_types.push((id.clone(), "this".to_string(), cls.to_string()));
+                            }
+                            module.functions.push(fn_node);
+                        }
+                        field_fn_scope = Some((qn, id));
+                    }
+                }
+                let next = field_fn_scope.as_ref().map(|(n, id)| (n.as_str(), id)).or(current_fn);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, next);
             }
             "lexical_declaration" | "variable_declaration" => {
                 let declared = self.extract_variable_declarations(
@@ -289,7 +314,25 @@ impl TypeScriptParser {
                     }
                     CommonJsExportAction::Handled => {}
                     CommonJsExportAction::NotCommonJs => {
-                        self.recurse_children(node, source, module, cjs, file_path, current_class, current_fn);
+                        if let Some((name, id, rhs)) =
+                            crate::ast::ts_commonjs::try_extract_member_fn_assignment(
+                                node, source, file_path, module,
+                            )
+                        {
+                            self.recurse_children(
+                                rhs,
+                                source,
+                                module,
+                                cjs,
+                                file_path,
+                                current_class,
+                                Some((name.as_str(), &id)),
+                            );
+                        } else {
+                            self.recurse_children(
+                                node, source, module, cjs, file_path, current_class, current_fn,
+                            );
+                        }
                     }
                 }
             }

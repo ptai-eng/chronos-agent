@@ -1,0 +1,52 @@
+{
+  "schema_version": "2.0",
+  "workspace": "fastapi",
+  "scip_index": "fastapi.scip",
+  "mode": "ast+scip",
+  "dialect": "scip-python",
+  "edge_provenance": {
+    "ast": 77687,
+    "scip": 572,
+    "lsp": 0
+  },
+  "metrics": {
+    "precision": 1.0,
+    "internal_recall": 1.0,
+    "matched_chronos_edges": 813,
+    "false_chronos_edges": 0,
+    "verifiable_chronos_edges": 813,
+    "unverifiable_chronos_edges": 47,
+    "in_scope_chronos_edges": 860,
+    "total_chronos_edges": 92315,
+    "matched_oracle_calls": 781,
+    "total_oracle_calls": 781,
+    "internal_fn_defs": 497,
+    "homonym_false_edges": 0,
+    "homonym_false_edge_share": 0.0
+  },
+  "top_20_false_edge_callees": [],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 9164,
+    "oracle_files": 54,
+    "chronos_files": 1250,
+    "shared_files": 54,
+    "oracle_only_files": 0,
+    "chronos_only_files": 1196,
+    "out_of_scope_chronos_edges": 91455,
+    "verifiable_edge_ratio": 0.9453488372093023
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, dynamic dispatch (dyn Trait / prototype / duck typing), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge records all distinct 1-based call_site_lines per (caller, callee) pair; multiple calls to the same callee on the exact same source line are deduplicated per line.",
+    "47 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "91455 CHRONOS edges originated in 1196 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

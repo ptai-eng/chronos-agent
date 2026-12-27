@@ -255,7 +255,7 @@ pub(super) fn row_to_chronos_node(r: &Row<'_>) -> Result<ChronosNode, rusqlite::
     let id: String = r.get(0)?;
     let name: String = r.get(1)?;
     let qualified_name: String = r.get(2)?;
-    let kind_str: String = r.get(3)?;
+    let kind_str = r.get_ref(3)?.as_str()?;
     let file: String = r.get(4)?;
     let is_hydrated: i64 = r.get(26)?;
 
@@ -284,7 +284,7 @@ pub(super) fn row_to_chronos_node(r: &Row<'_>) -> Result<ChronosNode, rusqlite::
 
     Ok(ChronosNode {
         id: NodeId(id),
-        kind: str_to_node_kind(&kind_str),
+        kind: str_to_node_kind(kind_str),
         name,
         qualified_name,
         location: SourceLocation {
@@ -317,42 +317,54 @@ pub(super) fn row_to_chronos_node(r: &Row<'_>) -> Result<ChronosNode, rusqlite::
     })
 }
 
-pub(super) fn row_to_edge_tuple(
+pub(super) fn load_edge_row_into_graph(
     r: &Row<'_>,
-) -> Result<Option<(NodeId, NodeId, ChronosEdge)>, rusqlite::Error> {
-    let from_id: String = r.get(0)?;
-    let to_id: String = r.get(1)?;
-    let kind_str: String = r.get(2)?;
-    let prov_str: String = r.get(3)?;
+    graph: &mut crate::graph::schema::ChronosGraph,
+) -> Result<bool, rusqlite::Error> {
+    let from_id = r.get_ref(0)?.as_str()?;
+    let to_id = r.get_ref(1)?.as_str()?;
+    let kind_str = r.get_ref(2)?.as_str()?;
+    let prov_str = r.get_ref(3)?.as_str()?;
     let line: Option<i64> = r.get(4)?;
-    let lines_json: String = r.get(5)?;
+    let lines_json = r.get_ref(5)?.as_str()?;
     let loop_depth: i64 = r.get(6)?;
     let cov: i64 = r.get(7)?;
 
-    let Some(kind) = str_to_edge_kind(&kind_str) else {
-        return Ok(None);
+    let Some(kind) = str_to_edge_kind(kind_str) else {
+        return Ok(false);
     };
-    let mut lines: Vec<usize> = serde_json::from_str(&lines_json).unwrap_or_default();
+    let mut lines = parse_line_list(lines_json);
     let call_site_line = line.and_then(|v| usize::try_from(v).ok());
     if let Some(l) = call_site_line {
         if !lines.contains(&l) {
             lines.push(l);
         }
     }
-    lines.sort_unstable();
-    lines.dedup();
-    Ok(Some((
-        NodeId(from_id),
-        NodeId(to_id),
-        ChronosEdge {
-            kind,
-            call_site_line: lines.first().copied().or(call_site_line),
-            call_site_lines: lines,
-            call_loop_depth: loop_depth.max(0) as u32,
-            coverage_traced: cov != 0,
-            provenance: EdgeProvenance::parse(&prov_str),
-        },
-    )))
+    if lines.len() > 1 {
+        lines.sort_unstable();
+        lines.dedup();
+    }
+    let edge = ChronosEdge {
+        kind,
+        call_site_line: lines.first().copied().or(call_site_line),
+        call_site_lines: lines,
+        call_loop_depth: loop_depth.max(0) as u32,
+        coverage_traced: cov != 0,
+        provenance: EdgeProvenance::parse(prov_str),
+    };
+    Ok(graph.insert_loaded_edge_str(from_id, to_id, edge))
+}
+
+#[inline]
+fn parse_line_list(raw: &str) -> Vec<usize> {
+    let trimmed = raw.trim().trim_start_matches('[').trim_end_matches(']');
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    trimmed
+        .split(',')
+        .filter_map(|tok| tok.trim().parse::<usize>().ok())
+        .collect()
 }
 
 pub(super) fn row_to_file_hash(r: &Row<'_>) -> Result<FileHashRecord, rusqlite::Error> {

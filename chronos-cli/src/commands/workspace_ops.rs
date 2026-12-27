@@ -10,7 +10,7 @@ use chronos_core::{
         agents_md::{scaffold_client_files_with_options, synthesize_target_context, AgentTarget},
         query::{ExploreOptions, GraphQueryEngine, GraphSearchRequest},
         schema::ChronosGraph,
-        store::QueryRequest,
+        store::{GraphStore, QueryRequest, SqliteGraphStore},
     },
     script::ScriptProfile,
     session::WorkspaceSession,
@@ -31,9 +31,19 @@ pub fn run_query(
     files: Vec<PathBuf>,
     max_rows: usize,
 ) -> Result<()> {
-    let mut session = WorkspaceSession::open(workspace, false)?;
-    session.ensure_indexed_files(&files, 300)?;
     let req = QueryRequest::cli(sql, Some(max_rows));
+    if files.is_empty() && workspace.join(".chronos").join("graph.db").is_file() {
+        let root = chronos_core::session::normalize_workspace_root(&workspace);
+        if let Ok((store, migration)) = SqliteGraphStore::open(&root, true) {
+            if !migration.needs_full_reindex {
+                let res = store.query_readonly(&req)?;
+                println!("{}", serde_json::to_string_pretty(&res)?);
+                return Ok(());
+            }
+        }
+    }
+    let mut session = WorkspaceSession::open(workspace, false)?;
+    session.ensure_indexed_files(&files, chronos_core::indexer::DEFAULT_MAX_FILES)?;
     let res = session.query_readonly_sql(&req)?;
     println!("{}", serde_json::to_string_pretty(&res)?);
     Ok(())

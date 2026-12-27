@@ -11,7 +11,10 @@ use super::match_nodes::{
     check_doc_staleness, index_graph_nodes_by_file, match_caller_node, match_definition_to_node,
     scip_label, short_symbol_name,
 };
-use crate::graph::schema::{ChronosEdge, ChronosGraph, EdgeKind, EdgeProvenance, NodeId, NodeKind};
+use crate::graph::schema::{
+    ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, EdgeProvenance, NodeId, NodeKind,
+    SourceLocation,
+};
 use crate::graph::store::{
     GraphStore, ScipEdgePrune, ScipNodeSymbolUpdate, ScipOverlayBatch, StoreError,
 };
@@ -192,8 +195,13 @@ pub fn ingest_scip_files(
     }
 
     // Step 1: Map non-stale definitions to ChronosNode IDs and annotate `scip_symbol`.
+    // For compiler-verified SCIP callables in indexed workspace files without an exact AST node
+    // (e.g., dynamically-bound TS class properties or prototype factories), synthesize a SCIP-backed
+    // Function node so SCIP call edges and homonym pruning preserve full compiler recall.
     let mut symbol_to_node: HashMap<String, (NodeId, String)> = HashMap::new();
     let mut node_symbol_updates: BTreeMap<String, String> = BTreeMap::new();
+    let mut node_overload_start: HashMap<String, usize> = HashMap::new();
+    let mut synthesized_nodes: BTreeMap<String, (String, ChronosNode)> = BTreeMap::new();
     let mut unmatched_definitions = 0usize;
 
     for (_, decoded) in &decoded_batch {
@@ -208,6 +216,44 @@ pub fn ingest_scip_files(
                 node_symbol_updates
                     .entry(node_id.0.clone())
                     .or_insert_with(|| def.symbol.clone());
+                if def.line > 0 {
+                    node_overload_start
+                        .entry(node_id.0.clone())
+                        .and_modify(|cur| *cur = (*cur).min(def.line))
+                        .or_insert(def.line);
+                }
+            } else if nodes_by_file.contains_key(&def.file)
+                || file_nodes_by_path.contains_key(&def.file)
+            {
+                let stem = Path::new(&def.file)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let qn = match def.owner_type.as_deref() {
+                    Some(owner) if !owner.is_empty() => format!("{owner}::{}", def.short_name),
+                    _ if !stem.is_empty() => format!("{stem}::{}", def.short_name),
+                    _ => def.short_name.clone(),
+                };
+                let synth_id = NodeId::new(
+                    &def.file,
+                    &format!("scip:{qn}#L{}", def.line),
+                    &NodeKind::Function,
+                );
+                synthesized_nodes.entry(synth_id.0.clone()).or_insert_with(|| {
+                    let mut synth = ChronosNode::new(
+                        synth_id.clone(),
+                        NodeKind::Function,
+                        def.short_name.clone(),
+                        qn,
+                        SourceLocation::lines(&def.file, def.line, def.line),
+                    );
+                    synth.scip_symbol = Some(def.symbol.clone());
+                    graph.add_node(synth.clone());
+                    (def.file.clone(), synth)
+                });
+                symbol_to_node
+                    .entry(def.symbol.clone())
+                    .or_insert_with(|| (synth_id, def.short_name.clone()));
             } else {
                 unmatched_definitions += 1;
             }
@@ -216,11 +262,19 @@ pub fn ingest_scip_files(
     for (node_id, scip_sym) in &node_symbol_updates {
         if let Some(node) = graph.get_node_mut(&NodeId(node_id.clone())) {
             node.scip_symbol = Some(scip_sym.clone());
+            if let Some(&def_line) = node_overload_start.get(node_id) {
+                if def_line > 0
+                    && def_line < node.location.start_line
+                    && node.location.start_line - def_line <= 60
+                {
+                    node.location.start_line = def_line;
+                }
+            }
         }
     }
 
     // Step 2: Resolve non-stale SCIP calls to `(caller_id, callee_id, call_line, short_name)`.
-    let mut confirmed_by_site: HashMap<(NodeId, usize, String), HashSet<NodeId>> = HashMap::new();
+    let mut confirmed_by_site: HashMap<(String, usize, String), HashSet<NodeId>> = HashMap::new();
     let mut scip_edges_lines: BTreeMap<(String, String), BTreeSet<usize>> = BTreeMap::new();
     let mut unmatched_calls = 0usize;
 
@@ -240,7 +294,7 @@ pub fn ingest_scip_files(
                 continue;
             };
             confirmed_by_site
-                .entry((caller_id.clone(), call.line, callee_short.clone()))
+                .entry((call.file.clone(), call.line, callee_short.clone()))
                 .or_default()
                 .insert(callee_id.clone());
             scip_edges_lines
@@ -260,9 +314,8 @@ pub fn ingest_scip_files(
         let (Some(src), Some(dst)) = (graph.get_node(&src_id), graph.get_node(&dst_id)) else {
             continue;
         };
-        if dst.kind == NodeKind::ApiRoute
-            || !non_stale_files.contains(&graph.normalize_file_path(&src.location.file))
-        {
+        let src_file_norm = graph.normalize_file_path(&src.location.file);
+        if dst.kind == NodeKind::ApiRoute || !non_stale_files.contains(&src_file_norm) {
             continue;
         }
         let dst_short = short_symbol_name(&dst.name);
@@ -271,7 +324,7 @@ pub fn ingest_scip_files(
             .into_iter()
             .filter(|&line| {
                 confirmed_by_site
-                    .get(&(src_id.clone(), line, dst_short.clone()))
+                    .get(&(src_file_norm.clone(), line, dst_short.clone()))
                     .is_some_and(|targets| !targets.contains(&dst_id))
             })
             .collect();
@@ -327,10 +380,12 @@ pub fn ingest_scip_files(
         }
     }
 
+    let upsert_nodes: Vec<(String, ChronosNode)> = synthesized_nodes.into_values().collect();
     let node_symbols: Vec<ScipNodeSymbolUpdate> = node_symbol_updates
         .into_iter()
         .map(|(node_id, scip_symbol)| ScipNodeSymbolUpdate { node_id, scip_symbol })
         .collect();
+    let nodes_annotated_total = node_symbols.len() + upsert_nodes.len();
     prune_ast_edges.sort_by(|a, b| a.from_id.cmp(&b.from_id).then_with(|| a.to_id.cmp(&b.to_id)));
     let upsert_edges: Vec<(NodeId, NodeId, ChronosEdge)> = upsert_edges_map.into_values().collect();
 
@@ -341,7 +396,7 @@ pub fn ingest_scip_files(
         scip_files: per_file_summaries.iter().map(|s| s.scip_file.clone()).collect(),
         dialects: dialects_seen.into_iter().collect(),
         stale_files: stale_files_vec.clone(),
-        nodes_annotated: node_symbols.len(),
+        nodes_annotated: nodes_annotated_total,
         scip_edges_upserted,
         ast_homonym_edges_pruned,
         rejected_paths,
@@ -351,6 +406,7 @@ pub fn ingest_scip_files(
 
     if let Some(s) = store {
         s.apply_scip_overlay(&ScipOverlayBatch {
+            upsert_nodes: &upsert_nodes,
             node_symbols: &node_symbols,
             prune_ast_edges: &prune_ast_edges,
             upsert_edges: &upsert_edges,
@@ -365,7 +421,7 @@ pub fn ingest_scip_files(
         stale_documents: stale_files_vec.len(),
         stale_files: stale_files_vec,
         rejected_paths,
-        nodes_annotated: node_symbols.len(),
+        nodes_annotated: nodes_annotated_total,
         scip_edges_upserted,
         ast_homonym_edges_pruned,
         ast_homonym_call_sites_pruned,

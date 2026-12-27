@@ -480,6 +480,24 @@ fn merge_file_hash_records(
 }
 
 fn git_head_sha(workspace_root: &Path) -> Option<String> {
+    // Fast path: read `.git/HEAD` directly (~0.05ms vs ~25ms git.exe spawn on Windows).
+    let git_dir = workspace_root.join(".git");
+    if git_dir.is_dir() {
+        if let Ok(head_raw) = std::fs::read_to_string(git_dir.join("HEAD")) {
+            let trimmed = head_raw.trim();
+            if let Some(ref_rel) = trimmed.strip_prefix("ref:") {
+                let ref_path = git_dir.join(ref_rel.trim());
+                if let Ok(sha_raw) = std::fs::read_to_string(ref_path) {
+                    let sha = sha_raw.trim();
+                    if sha.len() >= 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Some(sha.to_string());
+                    }
+                }
+            } else if trimmed.len() >= 40 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
     let out = Command::new("git")
         .arg("-C")
         .arg(workspace_root)

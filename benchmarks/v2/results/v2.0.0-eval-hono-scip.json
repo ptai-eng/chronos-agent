@@ -1,0 +1,215 @@
+{
+  "schema_version": "2.0",
+  "workspace": "hono",
+  "scip_index": "hono.scip",
+  "mode": "ast+scip",
+  "dialect": "scip-typescript",
+  "edge_provenance": {
+    "ast": 2282,
+    "scip": 5763,
+    "lsp": 0
+  },
+  "metrics": {
+    "precision": 0.9854771784232366,
+    "internal_recall": 1.0,
+    "matched_chronos_edges": 9025,
+    "false_chronos_edges": 133,
+    "verifiable_chronos_edges": 9158,
+    "unverifiable_chronos_edges": 2751,
+    "in_scope_chronos_edges": 11909,
+    "total_chronos_edges": 12205,
+    "matched_oracle_calls": 8372,
+    "total_oracle_calls": 8372,
+    "internal_fn_defs": 937,
+    "homonym_false_edges": 0,
+    "homonym_false_edge_share": 0.0
+  },
+  "top_20_false_edge_callees": [
+    {
+      "callee_name": "html",
+      "false_edges": 16,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/html/index.ts"
+      ]
+    },
+    {
+      "callee_name": "getStringFromStream",
+      "false_edges": 12,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/dom/server.test.tsx"
+      ]
+    },
+    {
+      "callee_name": "post",
+      "false_edges": 12,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/handler/define-handler.test.ts"
+      ]
+    },
+    {
+      "callee_name": "compose",
+      "false_edges": 11,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/compose.ts"
+      ]
+    },
+    {
+      "callee_name": "createElement",
+      "false_edges": 11,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/dom/index.ts"
+      ]
+    },
+    {
+      "callee_name": "fn",
+      "false_edges": 10,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/utils/concurrent.test.ts"
+      ]
+    },
+    {
+      "callee_name": "on",
+      "false_edges": 8,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/hono-base.ts"
+      ]
+    },
+    {
+      "callee_name": "jsx",
+      "false_edges": 7,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/base.ts"
+      ]
+    },
+    {
+      "callee_name": "composed",
+      "false_edges": 6,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/handler/compose-handlers.ts"
+      ]
+    },
+    {
+      "callee_name": "redirectPlugin",
+      "false_edges": 5,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/ssg/plugins.ts"
+      ]
+    },
+    {
+      "callee_name": "boom",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/handler/define-handler.test.ts"
+      ]
+    },
+    {
+      "callee_name": "getResume",
+      "false_edges": 3,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/components.ts"
+      ]
+    },
+    {
+      "callee_name": "create",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/signal/index.test.tsx"
+      ]
+    },
+    {
+      "callee_name": "getPromise",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/hooks/dom.test.tsx"
+      ]
+    },
+    {
+      "callee_name": "mw",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/factory/index.test.ts",
+        "src/hono.test.ts"
+      ]
+    },
+    {
+      "callee_name": "setCount",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/dom/index.test.tsx"
+      ]
+    },
+    {
+      "callee_name": "setItems",
+      "false_edges": 2,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/jsx/dom/index.test.tsx"
+      ]
+    },
+    {
+      "callee_name": "asyncFunc",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/context.test.ts"
+      ]
+    },
+    {
+      "callee_name": "createRenderer",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/middleware/jsx-renderer/index.ts"
+      ]
+    },
+    {
+      "callee_name": "defaultPlugin",
+      "false_edges": 1,
+      "homonym_false_edges": 0,
+      "chronos_target_files": [
+        "src/helper/ssg/plugins.ts"
+      ]
+    }
+  ],
+  "coverage": {
+    "call_edges_available": true,
+    "completeness": "partial",
+    "unresolved_call_sites": 11198,
+    "oracle_files": 280,
+    "chronos_files": 391,
+    "shared_files": 279,
+    "oracle_only_files": 1,
+    "chronos_only_files": 112,
+    "out_of_scope_chronos_edges": 296,
+    "verifiable_edge_ratio": 0.7689982366277606
+  },
+  "residual_unknowns": [
+    "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, dynamic dispatch (dyn Trait / prototype / duck typing), closures/function pointers, and build-script generated code.",
+    "ChronosGraph::add_edge records all distinct 1-based call_site_lines per (caller, callee) pair; multiple calls to the same callee on the exact same source line are deduplicated per line.",
+    "2751 in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable.",
+    "296 CHRONOS edges originated in 112 files absent from the SCIP index (e.g., non-Rust languages or uncompiled fixtures) and were excluded from in-scope scoring.",
+    "1 files indexed by SCIP had no corresponding nodes in the CHRONOS workspace graph."
+  ],
+  "_meta": {
+    "provenance": {
+      "untrusted_content": true,
+      "source": "analysis_target"
+    }
+  }
+}

@@ -7,10 +7,10 @@
 
 use crate::ast::dispatcher::LanguageDispatcher;
 use crate::session::{strip_windows_verbatim, IGNORED_DIR_NAMES};
-use ignore::WalkBuilder;
+use ignore::{WalkBuilder, WalkState};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 const MAX_OVERSIZED_UNKNOWN_ITEMS: usize = 25;
@@ -131,8 +131,12 @@ fn collect_via_walk_builder(
     interner: &mut HashSet<Arc<str>>,
     result: &mut DiscoveryResult,
 ) {
+    let walk_threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4);
     let mut builder = WalkBuilder::new(walk_root);
     builder
+        .threads(walk_threads)
         .hidden(true)
         .follow_links(false)
         .git_ignore(true)
@@ -158,28 +162,99 @@ fn collect_via_walk_builder(
             true
         });
 
-    for entry_res in builder.build() {
-        let Ok(entry) = entry_res else {
-            continue;
-        };
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
+    struct ThreadBatch<'a> {
+        files: Vec<(PathBuf, String, u64, i64)>,
+        oversized_cnt: usize,
+        oversized_msgs: Vec<String>,
+        shared_files: &'a Mutex<Vec<(PathBuf, String, u64, i64)>>,
+        shared_oversized: &'a Mutex<(usize, Vec<String>)>,
+    }
+    impl Drop for ThreadBatch<'_> {
+        fn drop(&mut self) {
+            if !self.files.is_empty() {
+                if let Ok(mut guard) = self.shared_files.lock() {
+                    guard.append(&mut self.files);
+                }
+            }
+            if self.oversized_cnt > 0 {
+                if let Ok(mut guard) = self.shared_oversized.lock() {
+                    guard.0 += self.oversized_cnt;
+                    guard.1.append(&mut self.oversized_msgs);
+                }
+            }
         }
-        let path = entry.path();
-        if !LanguageDispatcher::is_supported(path) {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
+    }
+
+    let shared_files: Mutex<Vec<(PathBuf, String, u64, i64)>> = Mutex::new(Vec::new());
+    let shared_oversized: Mutex<(usize, Vec<String>)> = Mutex::new((0, Vec::new()));
+
+    builder.build_parallel().run(|| {
+        let mut batch = ThreadBatch {
+            files: Vec::new(),
+            oversized_cnt: 0,
+            oversized_msgs: Vec::new(),
+            shared_files: &shared_files,
+            shared_oversized: &shared_oversized,
         };
-        record_file_with_metadata(
-            workspace_root,
-            path,
-            &meta,
-            max_file_bytes,
-            interner,
-            result,
-        );
+
+        Box::new(move |entry_res| {
+            let Ok(entry) = entry_res else {
+                return WalkState::Continue;
+            };
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                return WalkState::Continue;
+            }
+            let path = entry.path();
+            if !LanguageDispatcher::is_supported(path) {
+                return WalkState::Continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                return WalkState::Continue;
+            };
+            let abs_path = strip_windows_verbatim(path.to_path_buf());
+            let rel_str = normalize_rel_posix(workspace_root, &abs_path);
+            let byte_len = meta.len();
+            if byte_len > max_file_bytes {
+                batch.oversized_cnt += 1;
+                if batch.oversized_msgs.len() < MAX_OVERSIZED_UNKNOWN_ITEMS {
+                    batch.oversized_msgs.push(format!(
+                        "Skipped oversized file '{}' ({} bytes > max_file_bytes={} bytes)",
+                        rel_str, byte_len, max_file_bytes
+                    ));
+                }
+            } else {
+                let mtime_ns = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+                    .unwrap_or(0);
+                batch.files.push((abs_path, rel_str, byte_len, mtime_ns));
+            }
+            WalkState::Continue
+        })
+    });
+
+    if let Ok(mut raw_files) = shared_files.into_inner() {
+        result.files.reserve(raw_files.len());
+        for (abs_path, rel_str, byte_len, mtime_ns) in raw_files.drain(..) {
+            let rel_path = intern_arc_str(interner, &rel_str);
+            result.files.push(DiscoveredFile {
+                abs_path,
+                rel_path,
+                byte_len,
+                mtime_ns,
+            });
+        }
+    }
+    if let Ok((cnt, mut msgs)) = shared_oversized.into_inner() {
+        result.skipped_oversized += cnt;
+        msgs.sort();
+        for msg in msgs {
+            if result.residual_unknowns.len() < MAX_OVERSIZED_UNKNOWN_ITEMS {
+                result.residual_unknowns.push(msg);
+            }
+        }
     }
 }
 

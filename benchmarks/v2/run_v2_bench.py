@@ -361,12 +361,41 @@ def benchmark_corpus(
         )
 
     db_bytes = dir_size_bytes(corpus_dir / ".chronos")
+    graph_db_path = corpus_dir / ".chronos" / "graph.db"
+    graph_db_bytes = graph_db_path.stat().st_size if graph_db_path.is_file() else 0
     reported_json: dict[str, Any] = {}
+    cli_query_ms: float | None = None
+    cli_query_nodes: int | None = None
     if mode == "v2":
         try:
             reported_json = json.loads(cold_res["stdout"])
         except Exception:
             reported_json = {}
+
+        # Verify SQLite read-only `chronos query` directly against persisted graph.db
+        q_cmd = [
+            str(chronos_bin),
+            "--workspace",
+            str(corpus_dir),
+            "query",
+            "SELECT COUNT(*) AS nodes FROM nodes",
+            "--max-rows",
+            "10",
+        ]
+        q_res = run_timed_process(q_cmd, cwd=corpus_dir, timeout_sec=120)
+        if q_res["returncode"] != 0:
+            raise RuntimeError(
+                f"SQLite read-only chronos query failed for {name} ({q_res['returncode']}):\n"
+                f"stdout: {q_res['stdout'][-500:]}\nstderr: {q_res['stderr'][-500:]}"
+            )
+        cli_query_ms = q_res["elapsed_ms"]
+        try:
+            q_json = json.loads(q_res["stdout"])
+            rows = q_json.get("rows", [])
+            if rows and rows[0]:
+                cli_query_nodes = int(rows[0][0])
+        except Exception:
+            cli_query_nodes = None
 
     # 2. Incremental 1-file re-index
     edit_rel = entry["sample_edit_file"]
@@ -426,6 +455,9 @@ def benchmark_corpus(
             int(reported_json.get("peak_rss_bytes", 0) or 0),
         ),
         "db_bytes": db_bytes,
+        "graph_db_bytes": graph_db_bytes,
+        "cli_query_ms": cli_query_ms,
+        "cli_query_nodes": cli_query_nodes,
         "incremental_1file_ms": inc_ms,
         "incremental_peak_rss_bytes": inc_peak_rss,
         **warm_q,
@@ -569,6 +601,7 @@ def main() -> int:
 
     BASELINES_DIR.mkdir(parents=True, exist_ok=True)
     out_path = args.output or (BASELINES_DIR / f"{args.label}-{plat_tag}.json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"\n[bench] Wrote benchmark report to {out_path}", flush=True)
 

@@ -308,6 +308,90 @@ pub(crate) fn try_extract_commonjs_export<'a>(
     }
 }
 
+/// Extract JS/TS property & prototype method assignments such as:
+/// - `app.use = function use(fn) { ... }`
+/// - `res.set = res.header = function header(field, val) { ... }`
+/// - `Foo.prototype.bar = (x) => ...`
+pub(crate) fn try_extract_member_fn_assignment<'a>(
+    assign_node: tree_sitter::Node<'a>,
+    source: &[u8],
+    file_path: &Path,
+    module: &mut ParsedModule,
+) -> Option<(String, NodeId, tree_sitter::Node<'a>)> {
+    let mut member_targets: Vec<(String, String)> = Vec::new();
+    let mut cur = assign_node;
+    let fn_rhs = loop {
+        let left = cur.child_by_field_name("left")?;
+        let right = cur.child_by_field_name("right")?;
+        if left.kind() == "member_expression" {
+            if let (Some(obj), Some(prop)) = (
+                left.child_by_field_name("object"),
+                left.child_by_field_name("property"),
+            ) {
+                let prop_name = node_text(prop, source).trim().to_string();
+                let obj_raw = node_text(obj, source).trim().to_string();
+                let owner = obj_raw
+                    .strip_suffix(".prototype")
+                    .unwrap_or(&obj_raw)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !prop_name.is_empty()
+                    && prop_name.len() < 80
+                    && !prop_name.contains('\n')
+                    && prop_name != "exports"
+                {
+                    member_targets.push((owner, prop_name));
+                }
+            }
+        }
+        match right.kind() {
+            "function_expression" | "arrow_function" => break right,
+            "assignment_expression" => cur = right,
+            _ => return None,
+        }
+    };
+    if member_targets.is_empty() {
+        return None;
+    }
+    let stem = file_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut primary: Option<(String, NodeId)> = None;
+    for (owner, prop_name) in member_targets {
+        let scope = if !owner.is_empty() && owner != "this" {
+            owner
+        } else {
+            stem.clone()
+        };
+        let qn = if scope.is_empty() {
+            prop_name.clone()
+        } else {
+            format!("{scope}::{prop_name}")
+        };
+        let id = NodeId::new(&file_path.to_string_lossy(), &qn, &NodeKind::Function);
+        if !module.functions.iter().any(|f| f.id == id) {
+            let mut node = ChronosNode::new(
+                id.clone(),
+                NodeKind::Function,
+                prop_name.clone(),
+                qn,
+                SourceLocation::from_ts_node(assign_node, file_path),
+            );
+            node.heuristics = compute_function_heuristics(fn_rhs, source);
+            extract_ts_param_types(fn_rhs, source, &id, module);
+            module.functions.push(node);
+        }
+        if primary.is_none() {
+            primary = Some((prop_name, id));
+        }
+    }
+    primary.map(|(name, id)| (name, id, fn_rhs))
+}
+
 /// Post-pass after AST traversal: materialize alias export wrappers (`exports.alias = realFn`)
 /// and rewrite unshadowed destructured `require` aliases (`const { orig: alias } = require(...)`).
 pub(crate) fn finalize_commonjs(

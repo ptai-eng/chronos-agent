@@ -539,6 +539,7 @@ fn sqlite_apply_scip_overlay_prunes_ast_homonym_preserves_lsp_and_updates_teleme
 
     store
         .apply_scip_overlay(&ScipOverlayBatch {
+            upsert_nodes: &[],
             node_symbols: &[ScipNodeSymbolUpdate {
                 node_id: right_id.0.clone(),
                 scip_symbol: "rust-analyzer cargo app 0.1.0 right/parse().".to_string(),

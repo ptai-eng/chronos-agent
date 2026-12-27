@@ -4,7 +4,8 @@
 //! via `CandidateIndex`, cross-boundary HTTP route stitching, and loop-depth propagation.
 
 use chrono::Utc;
-use std::collections::HashMap;
+use petgraph::visit::EdgeRef;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::ast::ts_parser::{CallKind, ParsedModule};
@@ -12,11 +13,83 @@ use crate::ast::ts_parser::{CallKind, ParsedModule};
 pub use super::external_calls::normalize_http_route;
 use super::resolver_index::{CallResolution, CandidateIndex};
 use super::schema::{
-    rewrite_node_id_file, ChronosEdge, ChronosGraph, EdgeKind, EdgeProvenance, NodeId,
+    rewrite_node_id_file, ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, EdgeProvenance, NodeId,
     PendingCallRef,
 };
 
 impl ChronosGraph {
+    /// Pre-allocate petgraph node/edge storage before bulk hydration from SQLite.
+    pub fn reserve_capacity(&mut self, nodes: usize, edges: usize) {
+        self.graph.reserve_nodes(nodes);
+        self.graph.reserve_edges(edges);
+        self.node_index.reserve(nodes);
+    }
+
+    /// Insert a node during bulk store loading without per-node cache lock invalidation.
+    #[inline]
+    pub fn insert_loaded_node(&mut self, node: ChronosNode) {
+        let id = node.id.clone();
+        if let Some(&existing_idx) = self.node_index.get(&id) {
+            self.graph[existing_idx] = node;
+        } else {
+            let idx = self.graph.add_node(node);
+            self.node_index.insert(id, idx);
+        }
+    }
+
+    /// Insert a deduplicated edge during bulk store loading (caller guarantees PK uniqueness).
+    #[inline]
+    pub fn insert_loaded_edge(&mut self, from: &NodeId, to: &NodeId, edge: ChronosEdge) -> bool {
+        if let (Some(&f), Some(&t)) = (self.node_index.get(from), self.node_index.get(to)) {
+            self.graph.add_edge(f, t, edge);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Insert a deduplicated edge by borrowed node ID slices (zero String allocations on bulk load).
+    #[inline]
+    pub fn insert_loaded_edge_str(&mut self, from: &str, to: &str, edge: ChronosEdge) -> bool {
+        if let (Some(&f), Some(&t)) = (self.node_index.get(from), self.node_index.get(to)) {
+            self.graph.add_edge(f, t, edge);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Finalize bulk store loading by invalidating memoized caches once.
+    pub fn finish_bulk_load(&mut self) {
+        self.invalidate_caches();
+    }
+
+    /// Collect all edges incident to any node in `target_ids` in O(deg) without cloning the graph.
+    pub fn incident_edges_for_ids(
+        &self,
+        target_ids: &HashSet<NodeId>,
+    ) -> Vec<(NodeId, NodeId, ChronosEdge)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for id in target_ids {
+            let Some(&idx) = self.node_index.get(id) else {
+                continue;
+            };
+            for dir in [petgraph::Direction::Outgoing, petgraph::Direction::Incoming] {
+                for e in self.graph.edges_directed(idx, dir) {
+                    if seen.insert(e.id()) {
+                        out.push((
+                            self.graph[e.source()].id.clone(),
+                            self.graph[e.target()].id.clone(),
+                            e.weight().clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Ingest all symbols, imports, type hints, and pending calls from `parsed` WITHOUT
     /// triggering cross-file resolution. Intended for bulk workspace indexing loops followed
     /// by a single `resolve_pending_calls_and_routes()` pass (eliminating O(F^2) parse bias).
@@ -150,8 +223,8 @@ impl ChronosGraph {
         let mut unresolved_count = 0usize;
         let mut still_pending: Vec<PendingCallRef> = Vec::new();
 
-        {
-            let index = CandidateIndex::build(self);
+        if !pending.is_empty() {
+            let index = CandidateIndex::build_for_pending(self, &pending);
             for item in pending {
                 let caller = &item.caller_id;
                 let cr = &item.call_ref;
