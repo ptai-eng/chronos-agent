@@ -139,6 +139,9 @@ enum Commands {
         /// Repeatable SCIP index file(s) to overlay onto the graph (requires `--features scip`)
         #[arg(long = "scip")]
         scip: Vec<PathBuf>,
+        /// Optional monorepo subpath prefix applied to SCIP relative paths (e.g., `packages/api`)
+        #[arg(long)]
+        project_root_prefix: Option<String>,
         /// Force full re-parse of all files, bypassing mtime/size and xxHash64 cache
         #[arg(long)]
         force: bool,
@@ -500,6 +503,7 @@ fn main() -> Result<()> {
         Commands::Status { watch } => run_async(commands::status::run(workspace, watch)),
         Commands::Index {
             scip,
+            project_root_prefix,
             force,
             max_files,
             max_file_bytes,
@@ -509,6 +513,7 @@ fn main() -> Result<()> {
         } => commands::index::run(
             workspace,
             scip,
+            project_root_prefix,
             force,
             max_files,
             max_file_bytes,
@@ -691,6 +696,8 @@ mod tests {
             "rust.scip",
             "--scip",
             "ts.scip",
+            "--project-root-prefix",
+            "packages/api",
             "--force",
             "--max-files",
             "50000",
@@ -712,7 +719,8 @@ mod tests {
                 no_git: true,
                 json: true,
                 ref scip,
-            } if scip.len() == 2
+                ref project_root_prefix,
+            } if scip.len() == 2 && project_root_prefix.as_deref() == Some("packages/api")
         ));
 
         let query = Cli::try_parse_from([
