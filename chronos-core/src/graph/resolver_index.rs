@@ -22,7 +22,7 @@ pub(super) enum CallResolution {
     DropMacro,
 }
 
-pub(super) struct CandidateIndex {
+pub(super) struct CandidateIndex<'a> {
     by_type_method: HashMap<(String, String), Vec<NodeId>>,
     free_by_name: HashMap<String, Vec<NodeId>>,
     by_short_name: HashMap<String, Vec<NodeId>>,
@@ -34,11 +34,11 @@ pub(super) struct CandidateIndex {
     local_type_map: HashMap<(NodeId, String), String>,
     pub(super) route_to_ids: HashMap<String, Vec<NodeId>>,
     pub(super) test_ids: HashSet<NodeId>,
-    file_imports: HashMap<String, Vec<ImportRef>>,
+    file_imports: &'a HashMap<String, Vec<ImportRef>>,
 }
 
-impl CandidateIndex {
-    pub(super) fn build(graph: &ChronosGraph) -> Self {
+impl<'a> CandidateIndex<'a> {
+    pub(super) fn build(graph: &'a ChronosGraph) -> Self {
         let mut by_type_method: HashMap<(String, String), Vec<NodeId>> = HashMap::new();
         let mut free_by_name: HashMap<String, Vec<NodeId>> = HashMap::new();
         let mut by_short_name: HashMap<String, Vec<NodeId>> = HashMap::new();
@@ -49,21 +49,32 @@ impl CandidateIndex {
         let mut test_ids: HashSet<NodeId> = HashSet::new();
 
         let mut global_struct_fields: HashMap<(String, String), String> = HashMap::new();
-        for fields in graph.file_struct_fields.values() {
-            for (owner, field, ty) in fields {
-                workspace_types.insert(owner.clone());
-                global_struct_fields.insert((owner.clone(), field.clone()), ty.clone());
+        let mut sf_keys: Vec<&String> = graph.file_struct_fields.keys().collect();
+        sf_keys.sort_unstable();
+        for key in sf_keys {
+            if let Some(fields) = graph.file_struct_fields.get(key) {
+                for (owner, field, ty) in fields {
+                    workspace_types.insert(owner.clone());
+                    global_struct_fields.insert((owner.clone(), field.clone()), ty.clone());
+                }
             }
         }
 
         let mut local_type_map: HashMap<(NodeId, String), String> = HashMap::new();
-        for entries in graph.file_local_types.values() {
-            for (fn_id, var, ty) in entries {
-                local_type_map.insert((fn_id.clone(), var.clone()), ty.clone());
+        let mut lt_keys: Vec<&String> = graph.file_local_types.keys().collect();
+        lt_keys.sort_unstable();
+        for key in lt_keys {
+            if let Some(entries) = graph.file_local_types.get(key) {
+                for (fn_id, var, ty) in entries {
+                    local_type_map.insert((fn_id.clone(), var.clone()), ty.clone());
+                }
             }
         }
 
-        for node in graph.all_nodes() {
+        let mut sorted_nodes = graph.all_nodes();
+        sorted_nodes.sort_unstable_by(|a, b| a.id.0.cmp(&b.id.0));
+
+        for node in sorted_nodes {
             let fnorm = node.location.file.to_string_lossy().replace('\\', "/");
             node_file.insert(node.id.clone(), fnorm);
 
@@ -140,7 +151,7 @@ impl CandidateIndex {
             local_type_map,
             route_to_ids,
             test_ids,
-            file_imports: graph.file_imports.clone(),
+            file_imports: &graph.file_imports,
         }
     }
 
@@ -323,6 +334,38 @@ impl CandidateIndex {
                     && self.workspace_types.contains(q)
                 {
                     return self.resolve_type_method(q, None, caller_file, callee);
+                }
+                // Module-namespace receiver (e.g. CommonJS `const foo = require('./foo'); foo.bar()`,
+                // ES `import * as foo from './foo'; foo.bar()`, or Python `import mod as m; m.fn()`).
+                if let Some(imports) = self.file_imports.get(caller_file) {
+                    let qual_imports: Vec<&ImportRef> = imports
+                        .iter()
+                        .filter(|imp| {
+                            imp.imported_names.iter().any(|n| n == q)
+                                || imp.source_module.rsplit(['/', '.', ':']).next() == Some(q)
+                        })
+                        .collect();
+                    if !qual_imports.is_empty() {
+                        if let Some(cands) = self.by_short_name.get(callee) {
+                            let hits: Vec<&NodeId> = cands
+                                .iter()
+                                .filter(|id| {
+                                    self.node_file.get(*id).is_some_and(|f| {
+                                        qual_imports.iter().any(|imp| {
+                                            module_path_matches_file(
+                                                &imp.source_module,
+                                                f,
+                                                &self.workspace_crate_roots,
+                                            )
+                                        })
+                                    })
+                                })
+                                .collect();
+                            if hits.len() == 1 {
+                                return CallResolution::Resolved(hits[0].clone());
+                            }
+                        }
+                    }
                 }
             }
 

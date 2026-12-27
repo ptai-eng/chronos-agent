@@ -82,6 +82,8 @@ pub struct ParsedModule {
     pub struct_fields: Vec<(String, String, String)>,
     /// Extracted local variable & parameter types: `(caller_id, var_or_param_name, TypeName)`.
     pub local_types: Vec<(NodeId, String, String)>,
+    /// Directed `EdgeKind::Exposes` links discovered in this module (e.g. `ApiRoute -> handler Fn`).
+    pub exposes_edges: Vec<(NodeId, NodeId)>,
 }
 
 impl ParsedModule {
@@ -98,6 +100,7 @@ impl ParsedModule {
             sloc: 0,
             struct_fields: vec![],
             local_types: vec![],
+            exposes_edges: vec![],
         }
     }
 
@@ -112,9 +115,10 @@ impl ParsedModule {
     }
 }
 
-/// Tree-sitter based TypeScript/JavaScript parser.
+/// Tree-sitter based TypeScript/JavaScript/TSX/JSX parser.
 pub struct TypeScriptParser {
     parser: tree_sitter::Parser,
+    tsx_parser: tree_sitter::Parser,
 }
 
 impl TypeScriptParser {
@@ -123,7 +127,11 @@ impl TypeScriptParser {
         parser
             .set_language(&tree_sitter_typescript::language_typescript())
             .context("Failed to set TypeScript language for tree-sitter")?;
-        Ok(Self { parser })
+        let mut tsx_parser = tree_sitter::Parser::new();
+        tsx_parser
+            .set_language(&tree_sitter_typescript::language_tsx())
+            .context("Failed to set TSX language for tree-sitter")?;
+        Ok(Self { parser, tsx_parser })
     }
 
     pub fn parse_file(&mut self, file_path: &Path) -> Result<ParsedModule> {
@@ -133,8 +141,16 @@ impl TypeScriptParser {
     }
 
     pub fn parse_source(&mut self, file_path: &Path, source: &str) -> Result<ParsedModule> {
-        let tree = self
-            .parser
+        let use_tsx = file_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tsx") || e.eq_ignore_ascii_case("jsx"));
+        let active_parser = if use_tsx {
+            &mut self.tsx_parser
+        } else {
+            &mut self.parser
+        };
+        let tree = active_parser
             .parse(source, None)
             .ok_or_else(|| anyhow::anyhow!("Tree-sitter failed to parse: {}", file_path.display()))?;
 
@@ -142,8 +158,10 @@ impl TypeScriptParser {
         module.sloc = count_sloc(source);
         let root_node = tree.root_node();
         let source_bytes = source.as_bytes();
+        let mut cjs = crate::ast::ts_commonjs::CommonJsState::default();
 
-        self.extract_symbols(root_node, source_bytes, &mut module, file_path, None, None);
+        self.extract_symbols(root_node, source_bytes, &mut module, &mut cjs, file_path, None, None);
+        crate::ast::ts_commonjs::finalize_commonjs(file_path, &mut module, cjs);
         let excluded = crate::ast::route_guard::excluded_line_ranges(
             root_node,
             source_bytes,
@@ -169,11 +187,13 @@ impl TypeScriptParser {
         Ok(module)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn extract_symbols(
         &self,
         node: tree_sitter::Node,
         source: &[u8],
         module: &mut ParsedModule,
+        cjs: &mut crate::ast::ts_commonjs::CommonJsState,
         file_path: &Path,
         current_class: Option<&str>,
         current_fn: Option<(&str, &NodeId)>,
@@ -187,14 +207,14 @@ impl TypeScriptParser {
                     module.functions.push(fn_node);
                 }
                 let next = owned_scope.as_ref().map(|(n, id)| (n.as_str(), id)).or(current_fn);
-                self.recurse_children(node, source, module, file_path, current_class, next);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, next);
             }
             "class_declaration" => {
                 let class_name = get_child_text(node, "name", source).unwrap_or_default();
                 if let Some(class_node) = self.extract_class(node, file_path, &class_name) {
                     module.classes.push(class_node);
                 }
-                self.recurse_children(node, source, module, file_path, Some(class_name.as_str()), current_fn);
+                self.recurse_children(node, source, module, cjs, file_path, Some(class_name.as_str()), current_fn);
             }
             "public_field_definition" => {
                 if let Some(class_name) = current_class {
@@ -209,14 +229,14 @@ impl TypeScriptParser {
                         }
                     }
                 }
-                self.recurse_children(node, source, module, file_path, current_class, current_fn);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, current_fn);
             }
             "lexical_declaration" | "variable_declaration" => {
                 let declared = self.extract_variable_declarations(
-                    node, source, module, file_path, current_class, current_fn,
+                    node, source, module, cjs, file_path, current_class, current_fn,
                 );
                 let next = declared.as_ref().map(|(n, id)| (n.as_str(), id)).or(current_fn);
-                self.recurse_children(node, source, module, file_path, current_class, next);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, next);
             }
             "method_definition" => {
                 let mut owned_scope: Option<(String, NodeId)> = None;
@@ -231,7 +251,47 @@ impl TypeScriptParser {
                     module.functions.push(fn_node);
                 }
                 let next = owned_scope.as_ref().map(|(n, id)| (n.as_str(), id)).or(current_fn);
-                self.recurse_children(node, source, module, file_path, current_class, next);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, next);
+            }
+            "assignment_expression" => {
+                use crate::ast::ts_commonjs::{try_extract_commonjs_export, CommonJsExportAction};
+                match try_extract_commonjs_export(node, source, file_path, module, cjs) {
+                    CommonJsExportAction::FunctionScope { name, id, rhs } => {
+                        self.recurse_children(
+                            rhs, source, module, cjs, file_path, current_class, Some((name.as_str(), &id)),
+                        );
+                    }
+                    CommonJsExportAction::ClassScope { name, rhs } => {
+                        self.recurse_children(
+                            rhs, source, module, cjs, file_path, Some(name.as_str()), current_fn,
+                        );
+                    }
+                    CommonJsExportAction::ObjectLiteral { rhs, pair_scopes } => {
+                        let mut cursor = rhs.walk();
+                        for child in rhs.children(&mut cursor) {
+                            if child.kind() == "pair" {
+                                if let Some(val) = child.child_by_field_name("value") {
+                                    if let Some((name, id, _)) =
+                                        pair_scopes.iter().find(|(_, _, v)| v.id() == val.id())
+                                    {
+                                        self.recurse_children(
+                                            val, source, module, cjs, file_path, current_class,
+                                            Some((name.as_str(), id)),
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                            self.extract_symbols(
+                                child, source, module, cjs, file_path, current_class, current_fn,
+                            );
+                        }
+                    }
+                    CommonJsExportAction::Handled => {}
+                    CommonJsExportAction::NotCommonJs => {
+                        self.recurse_children(node, source, module, cjs, file_path, current_class, current_fn);
+                    }
+                }
             }
             "call_expression" => {
                 let test_scope = parse_test_call_label(node, source).map(|label| {
@@ -255,7 +315,7 @@ impl TypeScriptParser {
                 if test_scope.is_none() && route_scope.is_none() {
                     self.extract_call(node, source, module, active);
                 }
-                self.recurse_children(node, source, module, file_path, current_class, active);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, active);
             }
             "import_statement" => {
                 if let Some(import_ref) = self.extract_import(node, source, file_path) {
@@ -263,27 +323,30 @@ impl TypeScriptParser {
                 }
             }
             "expression_statement" => {
+                crate::ast::ts_commonjs::try_extract_bare_require(node, source, file_path, module);
                 self.extract_test_blocks(node, source, module, file_path);
-                self.recurse_children(node, source, module, file_path, current_class, current_fn);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, current_fn);
             }
             _ => {
-                self.recurse_children(node, source, module, file_path, current_class, current_fn);
+                self.recurse_children(node, source, module, cjs, file_path, current_class, current_fn);
             }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn recurse_children(
         &self,
         node: tree_sitter::Node,
         source: &[u8],
         module: &mut ParsedModule,
+        cjs: &mut crate::ast::ts_commonjs::CommonJsState,
         file_path: &Path,
         current_class: Option<&str>,
         current_fn: Option<(&str, &NodeId)>,
     ) {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            self.extract_symbols(child, source, module, file_path, current_class, current_fn);
+            self.extract_symbols(child, source, module, cjs, file_path, current_class, current_fn);
         }
     }
 
@@ -330,11 +393,13 @@ impl TypeScriptParser {
         Some(ChronosNode::new(id, NodeKind::Class, name, qualified_name, location))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn extract_variable_declarations(
         &self,
         node: tree_sitter::Node,
         source: &[u8],
         module: &mut ParsedModule,
+        cjs: &mut crate::ast::ts_commonjs::CommonJsState,
         file_path: &Path,
         current_class: Option<&str>,
         current_fn: Option<(&str, &NodeId)>,
@@ -343,6 +408,16 @@ impl TypeScriptParser {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() != "variable_declarator" {
+                continue;
+            }
+            if crate::ast::ts_commonjs::try_extract_require_declarator(
+                child,
+                source,
+                file_path,
+                module,
+                cjs,
+                current_fn.is_none(),
+            ) {
                 continue;
             }
             let Some(name_n) = child.child_by_field_name("name") else { continue };
@@ -585,7 +660,7 @@ fn extract_ts_receiver(node: tree_sitter::Node, source: &[u8]) -> Option<String>
     }
 }
 
-fn extract_ts_param_types(
+pub(crate) fn extract_ts_param_types(
     fn_node: tree_sitter::Node,
     source: &[u8],
     fn_id: &NodeId,
@@ -684,7 +759,7 @@ fn normalize_ts_route_literal(raw: &str) -> String {
     out.trim().to_string()
 }
 
-fn compute_function_heuristics(node: tree_sitter::Node, source: &[u8]) -> StaticHeuristics {
+pub(crate) fn compute_function_heuristics(node: tree_sitter::Node, source: &[u8]) -> StaticHeuristics {
     let mut h = StaticHeuristics::default();
     let fn_text = node_text(node, source);
     h.cyclomatic_complexity = 1;
@@ -716,11 +791,11 @@ fn count_sloc(source: &str) -> usize {
         .count()
 }
 
-fn get_child_text(node: tree_sitter::Node, field: &str, source: &[u8]) -> Option<String> {
+pub(crate) fn get_child_text(node: tree_sitter::Node, field: &str, source: &[u8]) -> Option<String> {
     node.child_by_field_name(field).map(|n| node_text(n, source))
 }
 
-fn node_text(node: tree_sitter::Node, source: &[u8]) -> String {
+pub(crate) fn node_text(node: tree_sitter::Node, source: &[u8]) -> String {
     let start = node.start_byte();
     let end = node.end_byte().min(source.len());
     String::from_utf8_lossy(&source[start..end]).to_string()

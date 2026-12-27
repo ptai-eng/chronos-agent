@@ -23,6 +23,9 @@ impl ChronosGraph {
     pub fn ingest_parsed_module_deferred(&mut self, parsed: &ParsedModule) -> usize {
         let file_norm = self.normalize_file_path(&parsed.file_path);
         let rel_path = PathBuf::from(&file_norm);
+        // Clear any stale pending call refs for this file so re-ingesting never duplicates counts.
+        self.pending_call_refs.retain(|p| p.file_norm != file_norm);
+
         let mut id_remap: HashMap<NodeId, NodeId> = HashMap::new();
         let mut module_caller_map: HashMap<String, NodeId> = HashMap::new();
 
@@ -44,15 +47,33 @@ impl ChronosGraph {
             inserted += 1;
         }
 
-        if !parsed.import_refs.is_empty() {
+        for (raw_from, raw_to) in &parsed.exposes_edges {
+            let from_id = id_remap
+                .get(raw_from)
+                .cloned()
+                .unwrap_or_else(|| raw_from.clone());
+            let to_id = id_remap
+                .get(raw_to)
+                .cloned()
+                .unwrap_or_else(|| raw_to.clone());
+            let _ = self.add_edge(&from_id, &to_id, ChronosEdge::new(EdgeKind::Exposes));
+        }
+
+        if parsed.import_refs.is_empty() {
+            self.file_imports.remove(&file_norm);
+        } else {
             self.file_imports
                 .insert(file_norm.clone(), parsed.import_refs.clone());
         }
-        if !parsed.struct_fields.is_empty() {
+        if parsed.struct_fields.is_empty() {
+            self.file_struct_fields.remove(&file_norm);
+        } else {
             self.file_struct_fields
                 .insert(file_norm.clone(), parsed.struct_fields.clone());
         }
-        if !parsed.local_types.is_empty() {
+        if parsed.local_types.is_empty() {
+            self.file_local_types.remove(&file_norm);
+        } else {
             let remapped_locals = parsed
                 .local_types
                 .iter()
@@ -67,6 +88,8 @@ impl ChronosGraph {
         if parsed.unresolved_call_sites > 0 {
             self.parser_unresolved_by_file
                 .insert(file_norm.clone(), parsed.unresolved_call_sites);
+        } else {
+            self.parser_unresolved_by_file.remove(&file_norm);
         }
 
         for call_ref in &parsed.call_refs {
@@ -103,114 +126,163 @@ impl ChronosGraph {
     /// Resolve all pending cross-file function calls and cross-boundary HTTP `ApiRoute` calls
     /// using the 4-tier `CandidateIndex`, propagate loop depth, and refresh `fan_in`/`fan_out`.
     pub fn resolve_pending_calls_and_routes(&mut self) -> usize {
-        let index = CandidateIndex::build(self);
-        let pending = std::mem::take(&mut self.pending_call_refs);
+        let mut pending = std::mem::take(&mut self.pending_call_refs);
+        pending.retain(|item| self.node_index.contains_key(&item.caller_id));
+        pending.sort_unstable_by(|a, b| {
+            a.file_norm
+                .cmp(&b.file_norm)
+                .then_with(|| a.caller_id.0.cmp(&b.caller_id.0))
+                .then_with(|| a.call_ref.call_site_line.cmp(&b.call_ref.call_site_line))
+                .then_with(|| a.call_ref.callee_name.cmp(&b.call_ref.callee_name))
+                .then_with(|| a.call_ref.qualifier.cmp(&b.call_ref.qualifier))
+                .then_with(|| (a.call_ref.call_kind as u8).cmp(&(b.call_ref.call_kind as u8)))
+                .then_with(|| {
+                    a.call_ref
+                        .enclosing_loop_depth
+                        .cmp(&b.call_ref.enclosing_loop_depth)
+                })
+        });
 
-        let mut edges_added = 0usize;
+        // Phase 1: Pure read-only resolution borrowing `&self.file_imports` (zero cloning).
+        let mut planned_calls: Vec<(NodeId, NodeId, ChronosEdge, bool)> = Vec::new();
+        let mut recursive_callers: Vec<NodeId> = Vec::new();
         let mut external_count = 0usize;
         let mut unresolved_count = 0usize;
         let mut still_pending: Vec<PendingCallRef> = Vec::new();
 
-        for item in pending {
-            let caller = &item.caller_id;
-            let cr = &item.call_ref;
+        {
+            let index = CandidateIndex::build(self);
+            for item in pending {
+                let caller = &item.caller_id;
+                let cr = &item.call_ref;
 
-            // Tier 0a: Cross-boundary HTTP route calls (`CallKind::Route` or `"ROUTE::..."`)
-            if cr.call_kind == CallKind::Route || cr.callee_name.starts_with("ROUTE::") {
-                let route_str = cr
-                    .callee_name
-                    .strip_prefix("ROUTE::")
-                    .unwrap_or(cr.callee_name.as_str());
-                if let Some(norm) = normalize_http_route(route_str) {
-                    if let Some(targets) = index.route_to_ids.get(&norm) {
-                        for target_id in targets {
-                            if caller != target_id {
-                                let edge = ChronosEdge {
-                                    kind: EdgeKind::Calls,
-                                    call_site_line: Some(cr.call_site_line),
-                                    call_site_lines: vec![cr.call_site_line],
-                                    call_loop_depth: cr.enclosing_loop_depth,
-                                    coverage_traced: index.test_ids.contains(caller),
-                                    provenance: EdgeProvenance::Ast,
-                                };
-                                if self.add_edge(caller, target_id, edge).is_ok() {
-                                    edges_added += 1;
-                                    self.resolved_call_sites += 1;
+                // Tier 0a: Cross-boundary HTTP route calls (`CallKind::Route` or `"ROUTE::..."`)
+                if cr.call_kind == CallKind::Route || cr.callee_name.starts_with("ROUTE::") {
+                    let route_str = cr
+                        .callee_name
+                        .strip_prefix("ROUTE::")
+                        .unwrap_or(cr.callee_name.as_str());
+                    if let Some(norm) = normalize_http_route(route_str) {
+                        if let Some(targets) = index.route_to_ids.get(&norm) {
+                            let is_test = index.test_ids.contains(caller);
+                            for target_id in targets {
+                                if caller != target_id {
+                                    planned_calls.push((
+                                        caller.clone(),
+                                        target_id.clone(),
+                                        ChronosEdge {
+                                            kind: EdgeKind::Calls,
+                                            call_site_line: Some(cr.call_site_line),
+                                            call_site_lines: vec![cr.call_site_line],
+                                            call_loop_depth: cr.enclosing_loop_depth,
+                                            coverage_traced: is_test,
+                                            provenance: EdgeProvenance::Ast,
+                                        },
+                                        false,
+                                    ));
                                 }
                             }
+                            continue;
                         }
-                        continue;
                     }
+                    unresolved_count += 1;
+                    still_pending.push(item);
+                    continue;
                 }
-                unresolved_count += 1;
-                still_pending.push(item);
-                continue;
-            }
 
-            // Tiers 0b..3: Precision symbol resolution
-            match index.resolve(&item) {
-                CallResolution::Resolved(callee) => {
-                    if caller == &callee {
-                        if let Some(node) = self.get_node_mut(caller) {
-                            node.heuristics.is_recursive = true;
+                // Tiers 0b..3: Precision symbol resolution
+                match index.resolve(&item) {
+                    CallResolution::Resolved(callee) => {
+                        if caller == &callee {
+                            recursive_callers.push(caller.clone());
                         }
-                    }
-                    let call_edge = ChronosEdge {
-                        kind: EdgeKind::Calls,
-                        call_site_line: Some(cr.call_site_line),
-                        call_site_lines: vec![cr.call_site_line],
-                        call_loop_depth: cr.enclosing_loop_depth,
-                        coverage_traced: index.test_ids.contains(caller),
-                        provenance: EdgeProvenance::Ast,
-                    };
-                    if self.add_edge(caller, &callee, call_edge).is_ok() {
-                        edges_added += 1;
-                        self.resolved_call_sites += 1;
-                    }
-                    if caller != &callee && index.test_ids.contains(caller) {
-                        let _ = self.add_edge(
-                            caller,
-                            &callee,
+                        let is_test = index.test_ids.contains(caller);
+                        planned_calls.push((
+                            caller.clone(),
+                            callee,
                             ChronosEdge {
-                                kind: EdgeKind::Tests,
+                                kind: EdgeKind::Calls,
                                 call_site_line: Some(cr.call_site_line),
                                 call_site_lines: vec![cr.call_site_line],
                                 call_loop_depth: cr.enclosing_loop_depth,
-                                coverage_traced: true,
+                                coverage_traced: is_test,
                                 provenance: EdgeProvenance::Ast,
                             },
-                        );
+                            is_test,
+                        ));
                     }
+                    CallResolution::External => {
+                        external_count += 1;
+                        still_pending.push(item);
+                    }
+                    CallResolution::Unresolved => {
+                        unresolved_count += 1;
+                        still_pending.push(item);
+                    }
+                    CallResolution::DropMacro => {}
                 }
-                CallResolution::External => {
-                    external_count += 1;
-                    still_pending.push(item);
-                }
-                CallResolution::Unresolved => {
-                    unresolved_count += 1;
-                    still_pending.push(item);
-                }
-                CallResolution::DropMacro => {}
+            }
+        }
+
+        // Phase 2: Apply resolved edges & recompute exact site counts without double-counting.
+        for caller in recursive_callers {
+            if let Some(node) = self.get_node_mut(&caller) {
+                node.heuristics.is_recursive = true;
+            }
+        }
+
+        let mut edges_added = 0usize;
+        for (caller, callee, call_edge, is_test) in planned_calls {
+            let line = call_edge.call_site_line;
+            let loop_depth = call_edge.call_loop_depth;
+            if self.add_edge(&caller, &callee, call_edge).is_ok() {
+                edges_added += 1;
+            }
+            if caller != callee && is_test {
+                let _ = self.add_edge(
+                    &caller,
+                    &callee,
+                    ChronosEdge {
+                        kind: EdgeKind::Tests,
+                        call_site_line: line,
+                        call_site_lines: line.into_iter().collect(),
+                        call_loop_depth: loop_depth,
+                        coverage_traced: true,
+                        provenance: EdgeProvenance::Ast,
+                    },
+                );
             }
         }
 
         let parser_unresolved: usize = self.parser_unresolved_by_file.values().sum();
+        self.resolved_call_sites = self
+            .graph
+            .edge_weights()
+            .filter(|e| e.kind == EdgeKind::Calls)
+            .map(|e| e.call_site_lines.len().max(1))
+            .sum();
         self.external_calls = external_count;
         self.unresolved_call_sites = unresolved_count + parser_unresolved;
         self.pending_call_refs = still_pending;
 
         self.recompute_transitive_loop_depths_scc();
 
-        // Refresh fan_in / fan_out on nodes
-        let all_ids: Vec<NodeId> = self.node_index.keys().cloned().collect();
-        for id in all_ids {
-            let fin = self.callers_of(&id).len() as u32;
-            let fout = self.callees_of(&id).len() as u32;
-            if let Some(node) = self.get_node_mut(&id) {
-                node.heuristics.fan_in = fin;
-                node.heuristics.fan_out = node.heuristics.fan_out.max(fout);
-                node.heuristics.compute_cognitive_load();
-            }
+        // Refresh fan_in / fan_out directly via petgraph adjacency iterators (zero Vec allocations).
+        for idx in self.graph.node_indices() {
+            let fin = self
+                .graph
+                .edges_directed(idx, petgraph::Direction::Incoming)
+                .filter(|e| e.weight().kind == EdgeKind::Calls)
+                .count() as u32;
+            let fout = self
+                .graph
+                .edges_directed(idx, petgraph::Direction::Outgoing)
+                .filter(|e| e.weight().kind == EdgeKind::Calls)
+                .count() as u32;
+            let node = &mut self.graph[idx];
+            node.heuristics.fan_in = fin;
+            node.heuristics.fan_out = node.heuristics.fan_out.max(fout);
+            node.heuristics.compute_cognitive_load();
         }
 
         self.invalidate_caches();

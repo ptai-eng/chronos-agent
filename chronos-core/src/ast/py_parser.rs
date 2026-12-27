@@ -236,37 +236,15 @@ fn extract_decorated(
     parent_class: Option<&str>,
     current_fn: Option<(&str, &NodeId)>,
 ) {
-    let mut is_route = false;
-    let mut route_path = String::new();
-    let mut http_method = "GET".to_string();
+    let mut routes: Vec<(String, String, Node)> = Vec::new();
+    let is_test_file = crate::ast::route_guard::is_test_path(ctx.path);
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if child.kind() == "decorator" {
             let decorator_text = child.utf8_text(ctx.src).unwrap_or("");
-            if decorator_text.contains(".route(")
-                || decorator_text.contains(".get(")
-                || decorator_text.contains(".post(")
-                || decorator_text.contains(".put(")
-                || decorator_text.contains(".delete(")
-                || decorator_text.contains(".patch(")
-            {
-                is_route = true;
-                for m in &["get", "post", "put", "delete", "patch"] {
-                    if decorator_text.contains(&format!(".{m}(")) {
-                        http_method = m.to_uppercase();
-                        break;
-                    }
-                }
-                if let Some(start) = decorator_text.find('"') {
-                    if let Some(end) = decorator_text[start + 1..].find('"') {
-                        route_path = decorator_text[start + 1..start + 1 + end].to_string();
-                    }
-                } else if let Some(start) = decorator_text.find('\'') {
-                    if let Some(end) = decorator_text[start + 1..].find('\'') {
-                        route_path = decorator_text[start + 1..start + 1 + end].to_string();
-                    }
-                }
+            if let Some((method, path)) = parse_python_route_decorator(decorator_text) {
+                routes.push((method, path, child));
             }
         }
 
@@ -285,37 +263,135 @@ fn extract_decorated(
                 .map(|p| p.child_count().saturating_sub(2) as u32)
                 .unwrap_or(0);
 
-            let (caller_scope, fn_id) = if is_route {
-                let route_name = format!("{http_method} {route_path}");
-                let chronos_node = make_node(child, ctx, &route_name, NodeKind::ApiRoute, param_count);
-                let id = chronos_node.id.clone();
-                ctx.module.api_routes.push(chronos_node);
-                (route_name, id)
+            let is_test = fn_name.starts_with("test_") || fn_name.starts_with("Test");
+            let kind = if is_test {
+                NodeKind::TestCase
             } else {
-                let is_test = fn_name.starts_with("test_");
-                let kind = if is_test { NodeKind::TestCase } else { NodeKind::Function };
-                let chronos_node = make_node(child, ctx, &full_name, kind, param_count);
-                let id = chronos_node.id.clone();
-                if is_test {
-                    ctx.module.test_cases.push(chronos_node);
-                } else {
-                    ctx.module.functions.push(chronos_node);
-                }
-                (full_name, id)
+                NodeKind::Function
             };
+            let mut fn_node = make_node(child, ctx, &full_name, kind, param_count);
+            if !routes.is_empty() && !is_test_file {
+                fn_node.contract_signature = Some(format!("ROUTE::{}", routes[0].1));
+            }
+            let fn_id = fn_node.id.clone();
+            if is_test {
+                ctx.module.test_cases.push(fn_node);
+            } else {
+                ctx.module.functions.push(fn_node);
+            }
+
+            if !is_test_file {
+                for (http_method, route_path, dec_node) in &routes {
+                    let route_name = format!("{http_method} {route_path}");
+                    let route_id = NodeId::new(
+                        &ctx.path.to_string_lossy(),
+                        &route_name,
+                        &NodeKind::ApiRoute,
+                    );
+                    if !ctx.module.api_routes.iter().any(|r| r.id == route_id) {
+                        let mut route_node =
+                            make_node(*dec_node, ctx, &route_name, NodeKind::ApiRoute, 0);
+                        route_node.contract_signature = Some(format!("{http_method}:{route_path}"));
+                        ctx.module.api_routes.push(route_node);
+                    }
+                    ctx.module
+                        .exposes_edges
+                        .push((route_id.clone(), fn_id.clone()));
+                    if !fn_name.is_empty() {
+                        ctx.module.call_refs.push(CallRef {
+                            caller_name: route_name,
+                            caller_id: Some(route_id),
+                            callee_name: fn_name.clone(),
+                            qualifier: parent_class.map(|c| c.to_string()),
+                            call_kind: if parent_class.is_some() {
+                                CallKind::Method
+                            } else {
+                                CallKind::Free
+                            },
+                            call_site_line: dec_node.start_position().row + 1,
+                            enclosing_loop_depth: 0,
+                        });
+                    }
+                }
+            }
 
             if let Some(cls) = parent_class {
-                ctx.module.local_types.push((fn_id.clone(), "self".to_string(), cls.to_string()));
+                ctx.module
+                    .local_types
+                    .push((fn_id.clone(), "self".to_string(), cls.to_string()));
             }
             extract_py_param_types(child, ctx, &fn_id);
 
             if let Some(body) = child.child_by_field_name("body") {
-                visit_node(body, ctx, parent_class, Some((&caller_scope, &fn_id)));
+                visit_node(body, ctx, parent_class, Some((&full_name, &fn_id)));
             }
         } else if child.kind() == "class_definition" {
             visit_node(child, ctx, parent_class, current_fn);
         }
     }
+}
+
+/// Parse FastAPI, Flask, or Starlette route decorators such as `@app.get("/items")`,
+/// `@router.post("/orders")`, `@app.route("/health", methods=["POST"])`, or `@router.api_route(...)`.
+fn parse_python_route_decorator(decorator_text: &str) -> Option<(String, String)> {
+    let mut http_method = None;
+    for (suffix, method) in [
+        (".get(", "GET"),
+        (".post(", "POST"),
+        (".put(", "PUT"),
+        (".delete(", "DELETE"),
+        (".patch(", "PATCH"),
+        (".options(", "OPTIONS"),
+        (".head(", "HEAD"),
+        (".websocket(", "WEBSOCKET"),
+    ] {
+        if decorator_text.contains(suffix) {
+            http_method = Some(method.to_string());
+            break;
+        }
+    }
+    let is_generic_route =
+        decorator_text.contains(".route(") || decorator_text.contains(".api_route(");
+    if http_method.is_none() && !is_generic_route {
+        return None;
+    }
+
+    let raw_path = extract_first_py_string_literal(decorator_text)?;
+    if !raw_path.is_empty() && !raw_path.starts_with('/') {
+        return None;
+    }
+    let route_path = if raw_path.is_empty() {
+        "/".to_string()
+    } else {
+        raw_path
+    };
+
+    let method = http_method.unwrap_or_else(|| {
+        if let Some(idx) = decorator_text.find("methods") {
+            let tail = &decorator_text[idx..];
+            for m in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "GET"] {
+                if tail.contains(m) {
+                    return m.to_string();
+                }
+            }
+        }
+        "GET".to_string()
+    });
+    Some((method, route_path))
+}
+
+fn extract_first_py_string_literal(text: &str) -> Option<String> {
+    let open_paren = text.find('(')?;
+    let args = &text[open_paren + 1..];
+    for (idx, ch) in args.char_indices() {
+        if ch == '"' || ch == '\'' {
+            let rest = &args[idx + 1..];
+            if let Some(end) = rest.find(ch) {
+                return Some(rest[..end].trim().to_string());
+            }
+        }
+    }
+    None
 }
 
 fn extract_import(node: Node, ctx: &mut PyWalkCtx<'_>) {

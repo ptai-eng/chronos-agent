@@ -28,6 +28,7 @@ pub mod route_extractor;
 pub mod route_guard;
 pub mod rs_parser;
 pub mod symbol_editor;
+pub mod ts_commonjs;
 pub mod ts_parser;
 
 pub use atomic_writer::{AtomicFileWriter, FileEncodingMetadata, LineEnding};

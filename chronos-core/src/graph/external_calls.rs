@@ -27,25 +27,17 @@ pub(super) enum ChainRoot {
     LocalVar(String),
 }
 
-/// Dynamically derive workspace crate/package roots from indexed file paths and nearby `Cargo.toml`
-/// manifests so workspace crates (e.g. `chronos_core`, `grep_searcher`, `globset`, `ignore`)
-/// are never misclassified as external crates.
+/// Dynamically derive workspace crate/package roots from indexed file paths and nearby
+/// `Cargo.toml` (Rust), `package.json` (JS/TS), and `pyproject.toml` (Python) manifests
+/// so workspace packages are never misclassified as external crates/modules.
 pub(super) fn extract_workspace_crate_roots(graph: &ChronosGraph) -> HashSet<String> {
     let mut roots: HashSet<String> = HashSet::new();
-    let mut visited_src_parents: HashSet<std::path::PathBuf> = HashSet::new();
+    let mut visited_dirs: HashSet<std::path::PathBuf> = HashSet::new();
 
     if let Some(ws_root) = &graph.workspace_root {
-        if let Some(name) = ws_root.file_name().and_then(|n| n.to_str()) {
-            if !name.is_empty() && name != "." {
-                roots.insert(name.to_string());
-                roots.insert(name.replace('-', "_"));
-            }
-        }
-        if visited_src_parents.insert(ws_root.clone()) {
-            if let Some(pkg_name) = read_cargo_package_name(ws_root) {
-                roots.insert(pkg_name.clone());
-                roots.insert(pkg_name.replace('-', "_"));
-            }
+        insert_root_variants(ws_root.file_name().and_then(|n| n.to_str()), &mut roots);
+        if visited_dirs.insert(ws_root.clone()) {
+            collect_manifest_workspace_roots(ws_root, &mut roots);
         }
     }
 
@@ -55,60 +47,101 @@ pub(super) fn extract_workspace_crate_roots(graph: &ChronosGraph) -> HashSet<Str
         let norm = path.to_string_lossy().replace('\\', "/");
 
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            if !stem.is_empty() && stem != "mod" && stem != "lib" && stem != "main" {
+            if !matches!(stem, "" | "mod" | "lib" | "main" | "index" | "__init__") {
                 roots.insert(stem.to_string());
             }
         }
 
-        // Look for `<crate_dir>/src/...` patterns (both relative and resolved disk paths)
+        // Look for `<pkg_dir>/src/...` patterns in workspace-relative paths
         let parts: Vec<&str> = norm.split('/').collect();
         for (i, seg) in parts.iter().enumerate() {
-            if *seg == "src" {
-                if i > 0 {
-                    let crate_dir_name = parts[i - 1];
-                    if !crate_dir_name.is_empty() && crate_dir_name != "." {
-                        roots.insert(crate_dir_name.to_string());
-                        roots.insert(crate_dir_name.replace('-', "_"));
+            if *seg == "src" && i > 0 {
+                insert_root_variants(Some(parts[i - 1]), &mut roots);
+            }
+        }
+
+        // Walk resolved on-disk ancestor directories once to discover Cargo.toml / package.json /
+        // pyproject.toml manifests and Python package directories (`__init__.py`).
+        let mut cur = disk_path.parent();
+        let mut depth = 0usize;
+        while let Some(dir) = cur {
+            if !visited_dirs.insert(dir.to_path_buf()) {
+                break;
+            }
+            collect_manifest_workspace_roots(dir, &mut roots);
+            if dir.join("__init__.py").is_file() {
+                if let Some(pkg_dir) = dir.file_name().and_then(|n| n.to_str()) {
+                    if !matches!(pkg_dir, "" | "." | "src" | "test" | "tests") {
+                        insert_root_variants(Some(pkg_dir), &mut roots);
                     }
-                }
-                // Walk resolved on-disk ancestors to read `[package] name` from Cargo.toml once
-                let mut cur = disk_path.as_path();
-                while let Some(parent) = cur.parent() {
-                    if parent.file_name().and_then(|n| n.to_str()) == Some("src") {
-                        if let Some(crate_root) = parent.parent() {
-                            if visited_src_parents.insert(crate_root.to_path_buf()) {
-                                if let Some(pkg_name) = read_cargo_package_name(crate_root) {
-                                    roots.insert(pkg_name.clone());
-                                    roots.insert(pkg_name.replace('-', "_"));
-                                }
-                            }
-                        }
-                        break;
-                    }
-                    cur = parent;
                 }
             }
+            if graph
+                .workspace_root
+                .as_deref()
+                .is_some_and(|ws| dir == ws)
+            {
+                break;
+            }
+            depth += 1;
+            if graph.workspace_root.is_none() && depth >= 8 {
+                break;
+            }
+            cur = dir.parent();
         }
     }
 
     roots
 }
 
+fn insert_root_variants(raw: Option<&str>, roots: &mut HashSet<String>) {
+    let Some(name) = raw.map(str::trim).filter(|s| !s.is_empty() && *s != ".") else {
+        return;
+    };
+    roots.insert(name.to_string());
+    let snake = name.replace('-', "_");
+    if snake != name {
+        roots.insert(snake);
+    }
+}
+
+fn collect_manifest_workspace_roots(dir: &Path, roots: &mut HashSet<String>) {
+    if let Some(pkg_name) = read_cargo_package_name(dir) {
+        insert_root_variants(Some(&pkg_name), roots);
+    }
+    read_package_json_roots(dir, roots);
+    if let Some(py_name) = read_pyproject_package_name(dir) {
+        insert_root_variants(Some(&py_name), roots);
+    }
+}
+
 fn read_cargo_package_name(crate_dir: &Path) -> Option<String> {
     let manifest = crate_dir.join("Cargo.toml");
     let content = std::fs::read_to_string(manifest).ok()?;
-    let mut in_package = false;
+    extract_toml_section_name(&content, &["[package]"])
+}
+
+fn read_pyproject_package_name(pkg_dir: &Path) -> Option<String> {
+    let manifest = pkg_dir.join("pyproject.toml");
+    let content = std::fs::read_to_string(manifest).ok()?;
+    extract_toml_section_name(&content, &["[project]", "[tool.poetry]"])
+}
+
+fn extract_toml_section_name(content: &str, target_sections: &[&str]) -> Option<String> {
+    let mut in_section = false;
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            in_package = trimmed == "[package]";
+            let header = trimmed.split('#').next().unwrap_or(trimmed).trim();
+            in_section = target_sections.contains(&header);
             continue;
         }
-        if in_package {
+        if in_section {
             if let Some(rest) = trimmed.strip_prefix("name") {
-                let rest = rest.trim();
+                let rest = rest.trim_start();
                 if let Some(val) = rest.strip_prefix('=') {
-                    let name = val.trim().trim_matches(['"', '\'']);
+                    let val = val.split('#').next().unwrap_or(val).trim();
+                    let name = val.trim_matches(['"', '\'']);
                     if !name.is_empty() {
                         return Some(name.to_string());
                     }
@@ -117,6 +150,29 @@ fn read_cargo_package_name(crate_dir: &Path) -> Option<String> {
         }
     }
     None
+}
+
+fn read_package_json_roots(pkg_dir: &Path, roots: &mut HashSet<String>) {
+    let manifest = pkg_dir.join("package.json");
+    let Ok(content) = std::fs::read_to_string(manifest) else {
+        return;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) else {
+        return;
+    };
+    let Some(name) = json.get("name").and_then(|v| v.as_str()).map(str::trim) else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    insert_root_variants(Some(name), roots);
+    if let Some((scope, unscoped)) = name.split_once('/') {
+        if scope.starts_with('@') {
+            insert_root_variants(Some(scope), roots);
+            insert_root_variants(Some(unscoped), roots);
+        }
+    }
 }
 
 /// Returns true if `root` is a known stdlib or third-party crate/module prefix AND not a workspace crate.
@@ -149,13 +205,19 @@ pub(super) fn is_external_crate_or_module_root(
             | "tempfile" | "xxhash_rust" | "ratatui" | "crossterm" | "scip" | "protobuf"
             | "git2" | "notify" | "once_cell" | "lazy_static" | "itertools" | "smallvec"
             | "bytes" | "http" | "hyper" | "url" | "uuid" | "rand" | "hashbrown" | "indexmap"
-            | "num_cpus"
+            | "num_cpus" | "rusqlite"
             // JS / TS / Python / Go / Java stdlib roots
             | "console" | "Math" | "JSON" | "Object" | "Array" | "String" | "Number" | "Date"
-            | "Promise" | "RegExp" | "Map" | "Set" | "Error" | "Buffer"
+            | "Promise" | "RegExp" | "Map" | "Set" | "Error" | "Buffer" | "URL"
+            | "URLSearchParams" | "Reflect" | "Proxy" | "Symbol" | "Intl" | "globalThis"
+            | "window" | "document" | "crypto" | "util" | "events" | "stream" | "zlib"
+            | "child_process" | "querystring" | "worker_threads"
             | "sys" | "re" | "json" | "math" | "datetime" | "typing" | "functools"
             | "pathlib" | "subprocess" | "logging" | "unittest" | "pytest" | "asyncio"
-            | "urllib" | "strings" | "strconv" | "errors" | "context" | "System"
+            | "urllib" | "shutil" | "hashlib" | "base64" | "csv" | "glob" | "inspect"
+            | "dataclasses" | "enum" | "abc" | "argparse" | "socket" | "ssl" | "sqlite3"
+            | "traceback" | "warnings" | "contextlib" | "operator" | "weakref" | "requests"
+            | "strings" | "strconv" | "errors" | "context" | "System"
             | "Collections" | "Arrays" | "Objects"
     )
 }
@@ -442,6 +504,18 @@ fn strip_file_extension(file_norm: &str) -> String {
     base.to_string()
 }
 
+fn strip_known_source_extension(path: &str) -> &str {
+    for ext in [
+        ".tsx", ".jsx", ".mjs", ".cjs", ".hpp", ".cpp", ".cxx", ".java", ".ts", ".js", ".py",
+        ".rs", ".go", ".cc", ".c", ".h",
+    ] {
+        if let Some(stripped) = path.strip_suffix(ext) {
+            return stripped;
+        }
+    }
+    path
+}
+
 pub(super) fn module_path_matches_file(
     module_path: &str,
     candidate_file: &str,
@@ -457,6 +531,7 @@ pub(super) fn module_path_matches_file(
     {
         norm = rest.to_string();
     }
+    norm = strip_known_source_extension(&norm).to_string();
     if norm.contains('.') && !norm.contains('/') {
         norm = norm.replace('.', "/");
     }
@@ -468,6 +543,21 @@ pub(super) fn module_path_matches_file(
     let cand_stem = strip_file_extension(candidate_file);
     if path_ends_with_segments(&cand_stem, &norm) {
         return true;
+    }
+
+    // Handle scoped npm packages (`@scope/pkg/sub/file`) declared in package.json
+    if norm.starts_with('@') {
+        if let Some((scope, after_scope)) = norm.split_once('/') {
+            if let Some((pkg, rest)) = after_scope.split_once('/') {
+                let scoped = format!("{scope}/{pkg}");
+                if (workspace_crate_roots.contains(&scoped)
+                    || workspace_crate_roots.contains(pkg))
+                    && path_ends_with_segments(&cand_stem, rest)
+                {
+                    return true;
+                }
+            }
+        }
     }
 
     if let Some((first, rest)) = norm.split_once('/') {
