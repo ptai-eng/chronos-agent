@@ -160,7 +160,9 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                         .and_then(|np| {
                             np.functions
                                 .iter()
-                                .find(|f| f.name == ch.name)
+                                .chain(np.classes.iter())
+                                .find(|f| f.id == ch.node_id)
+                                .or_else(|| np.functions.iter().find(|f| f.name == ch.name))
                                 .map(|f| f.location.start_line)
                         })
                         .unwrap_or(1);
@@ -175,11 +177,22 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                         direct_callers: 0,
                     });
                 }
-                for rem in sig_diff.removed_exports {
-                    let old_node = op.functions.iter().find(|f| f.name == rem);
+                for (idx, rem) in sig_diff.removed_exports.into_iter().enumerate() {
+                    let rem_id = sig_diff.removed_export_ids.get(idx);
+                    let old_node = rem_id
+                        .and_then(|id| {
+                            op.functions
+                                .iter()
+                                .chain(op.classes.iter())
+                                .find(|f| &f.id == id)
+                        })
+                        .or_else(|| op.functions.iter().find(|f| f.name == rem));
                     let line = old_node.map(|n| n.location.start_line).unwrap_or(1);
                     let end_line = old_node.map(|n| n.location.end_line).unwrap_or(line);
-                    let old_sig_txt = old_sig.exports.get(&rem).map(|f| f.signature_text.clone());
+                    let old_sig_txt = rem_id
+                        .and_then(|id| old_sig.export_by_id(id))
+                        .or_else(|| old_sig.find_exports_by_name(&rem).into_iter().next())
+                        .map(|f| f.signature_text.clone());
                     breaking_symbol_keys.insert((rel_norm.clone(), rem.clone()));
                     discovered_symbols
                         .entry((rel_norm.clone(), rem.clone()))

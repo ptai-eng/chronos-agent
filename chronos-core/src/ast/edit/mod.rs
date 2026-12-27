@@ -13,5 +13,8 @@ mod text_edit;
 mod tests;
 
 pub use fresh_parse::{locate_symbol_with_trivia, FreshParsedFile, FreshSymbolSpan};
-pub(crate) use interface_guards::{extract_go_method_sig, find_go_interface_match_in_tree};
+pub(crate) use interface_guards::{
+    classify_visibility_export, extract_go_method_sig, find_go_interface_match_in_tree,
+    SymbolVisibility,
+};
 pub use text_edit::{apply_edits_in_memory, generate_unified_diff, ByteSpan, TextEdit};

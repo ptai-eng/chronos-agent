@@ -219,16 +219,23 @@ impl ContractEngine {
 
         // Check if B calls anything from A's exports
         // This is a simplified check — full analysis uses the 4D graph
-        let _a_exports: std::collections::HashSet<&str> = sig_a.exports.keys()
-            .map(|s| s.as_str())
+        let a_names: std::collections::HashSet<&str> = sig_a
+            .exports
+            .values()
+            .filter(|s| s.is_exported)
+            .map(|s| s.name.as_str())
             .collect();
 
         let _b_source_path = file_b.with_extension("").to_string_lossy().to_string();
 
-        // Simplified: report if both files have exports that might conflict
-        let conflicts: Vec<String> = sig_a.exports.keys()
-            .filter(|name| sig_b.exports.contains_key(*name))
-            .map(|name| format!("Duplicate export `{}`", name))
+        // Simplified: report if both files expose exported symbols with the same bare name.
+        let mut seen = std::collections::HashSet::new();
+        let conflicts: Vec<String> = sig_b
+            .exports
+            .values()
+            .filter(|s| s.is_exported && a_names.contains(s.name.as_str()))
+            .filter(|s| seen.insert(s.name.as_str()))
+            .map(|s| format!("Duplicate export `{}`", s.name))
             .collect();
 
         if conflicts.is_empty() { return None; }
