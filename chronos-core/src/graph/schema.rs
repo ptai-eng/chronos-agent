@@ -465,7 +465,7 @@ type LocalTypeEntry = (NodeId, String, String);
 
 /// Retained pending call reference awaiting cross-file resolution.
 #[derive(Debug, Clone)]
-pub(super) struct PendingCallRef {
+pub(crate) struct PendingCallRef {
     pub caller_id: NodeId,
     pub file_norm: String,
     pub call_ref: CallRef,
@@ -477,9 +477,9 @@ pub(super) struct PendingCallRef {
 /// Node lookup is O(1) via a HashMap index from NodeId → petgraph NodeIndex.
 pub struct ChronosGraph {
     /// The underlying directed graph
-    pub(super) graph: DiGraph<ChronosNode, ChronosEdge>,
+    pub(crate) graph: DiGraph<ChronosNode, ChronosEdge>,
     /// Fast lookup: NodeId → petgraph NodeIndex
-    pub(super) node_index: HashMap<NodeId, NodeIndex>,
+    pub(crate) node_index: HashMap<NodeId, NodeIndex>,
     /// Optional workspace root used to normalize graph paths to workspace-relative POSIX
     /// and resolve them back to disk when reading source snippets or manifests.
     pub workspace_root: Option<PathBuf>,
@@ -494,15 +494,15 @@ pub struct ChronosGraph {
     /// Number of dynamic or ambiguous workspace call sites that could not be statically resolved
     pub unresolved_call_sites: usize,
     /// Pending cross-file / cross-boundary call references retained so parse order never drops edges
-    pub(super) pending_call_refs: Vec<PendingCallRef>,
+    pub(crate) pending_call_refs: Vec<PendingCallRef>,
     /// Per-file import statements indexed by normalized file path
-    pub(super) file_imports: HashMap<String, Vec<ImportRef>>,
+    pub(crate) file_imports: HashMap<String, Vec<ImportRef>>,
     /// Per-file struct/class field types `(OwnerType, field_name, FieldType)`
-    pub(super) file_struct_fields: HashMap<String, Vec<StructFieldEntry>>,
+    pub(crate) file_struct_fields: HashMap<String, Vec<StructFieldEntry>>,
     /// Per-file local variable and parameter types `(caller_id, var_name, TypeName)`
-    pub(super) file_local_types: HashMap<String, Vec<LocalTypeEntry>>,
+    pub(crate) file_local_types: HashMap<String, Vec<LocalTypeEntry>>,
     /// Per-file syntax-level dynamic/unnamable call site counts from AST parsers
-    pub(super) parser_unresolved_by_file: HashMap<String, usize>,
+    pub(crate) parser_unresolved_by_file: HashMap<String, usize>,
     /// Memoized PageRank vector `(iterations, damping.to_bits(), ranks)` invalidated on graph mutations.
     pub(super) pagerank_cache: std::sync::RwLock<Option<PageRankCacheEntry>>,
 }

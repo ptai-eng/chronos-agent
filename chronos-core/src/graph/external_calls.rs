@@ -11,7 +11,7 @@ use super::schema::ChronosGraph;
 /// Root receiver extracted from a chained method expression such as
 /// `Builder::new().with_x(1).build()`, `self.field.a().b()`, or `var.a().b()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ChainRoot {
+pub(crate) enum ChainRoot {
     /// Known external crate/module root (e.g., `std::fs::File::open(...).read()`).
     ExternalRoot(String),
     /// Workspace or external type constructor root (`Builder::new().with_x(1)`).
@@ -30,7 +30,7 @@ pub(super) enum ChainRoot {
 /// Dynamically derive workspace crate/package roots from indexed file paths and nearby
 /// `Cargo.toml` (Rust), `package.json` (JS/TS), and `pyproject.toml` (Python) manifests
 /// so workspace packages are never misclassified as external crates/modules.
-pub(super) fn extract_workspace_crate_roots(graph: &ChronosGraph) -> HashSet<String> {
+pub(crate) fn extract_workspace_crate_roots(graph: &ChronosGraph) -> HashSet<String> {
     let mut roots: HashSet<String> = HashSet::new();
     let mut visited_dirs: HashSet<std::path::PathBuf> = HashSet::new();
 
@@ -176,7 +176,7 @@ fn read_package_json_roots(pkg_dir: &Path, roots: &mut HashSet<String>) {
 }
 
 /// Returns true if `root` is a known stdlib or third-party crate/module prefix AND not a workspace crate.
-pub(super) fn is_external_crate_or_module_root(
+pub(crate) fn is_external_crate_or_module_root(
     root: &str,
     workspace_crate_roots: &HashSet<String>,
 ) -> bool {
@@ -223,7 +223,7 @@ pub(super) fn is_external_crate_or_module_root(
 }
 
 /// Returns true if `ty` is a known stdlib or common external crate type name.
-pub(super) fn is_stdlib_type_name(ty: &str) -> bool {
+pub(crate) fn is_stdlib_type_name(ty: &str) -> bool {
     matches!(
         ty,
         "Vec" | "VecDeque" | "LinkedList" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"
@@ -253,7 +253,7 @@ pub(super) fn is_stdlib_type_name(ty: &str) -> bool {
 /// Returns true if `name` is a ubiquitous stdlib / trait method name that should be classified as
 /// `external_calls` when invoked on an untyped or non-workspace receiver (preventing homonym
 /// hijacking of workspace methods like `len`, `as_bytes`, `ok`, `lines`, `new`, `as_str`).
-pub(super) fn is_ubiquitous_stdlib_method(name: &str) -> bool {
+pub(crate) fn is_ubiquitous_stdlib_method(name: &str) -> bool {
     matches!(
         name,
         "new" | "with_capacity" | "default" | "clone" | "clone_from" | "from" | "try_from"
@@ -318,7 +318,7 @@ pub(super) fn is_ubiquitous_stdlib_method(name: &str) -> bool {
 }
 
 /// Returns true if a free-function name is a known language builtin / enum variant constructor.
-pub(super) fn is_common_free_builtin(name: &str) -> bool {
+pub(crate) fn is_common_free_builtin(name: &str) -> bool {
     matches!(
         name,
         "Some" | "None" | "Ok" | "Err" | "Box" | "Vec" | "String" | "len" | "print" | "println"
@@ -372,7 +372,7 @@ fn split_top_level_dots(input: &str) -> Vec<&str> {
 }
 
 /// Extract the root receiver of a fluent builder or method chain qualifier.
-pub(super) fn extract_fluent_chain_root(
+pub(crate) fn extract_fluent_chain_root(
     qualifier: &str,
     workspace_crate_roots: &HashSet<String>,
 ) -> Option<ChainRoot> {
@@ -462,7 +462,7 @@ pub(super) fn extract_fluent_chain_root(
     None
 }
 
-pub(super) fn detect_owner_type(
+pub(crate) fn detect_owner_type(
     node: &super::schema::ChronosNode,
     local_type_map: &std::collections::HashMap<(super::schema::NodeId, String), String>,
 ) -> Option<String> {
@@ -516,7 +516,7 @@ fn strip_known_source_extension(path: &str) -> &str {
     path
 }
 
-pub(super) fn module_path_matches_file(
+pub(crate) fn module_path_matches_file(
     module_path: &str,
     candidate_file: &str,
     workspace_crate_roots: &HashSet<String>,
@@ -576,7 +576,7 @@ fn path_ends_with_segments(full: &str, suffix: &str) -> bool {
         .is_some_and(|prefix| prefix.ends_with('/'))
 }
 
-pub(super) fn is_parent_module_file(caller_file: &str, candidate_file: &str) -> bool {
+pub(crate) fn is_parent_module_file(caller_file: &str, candidate_file: &str) -> bool {
     let Some((caller_dir, _)) = caller_file.rsplit_once('/') else {
         return false;
     };
