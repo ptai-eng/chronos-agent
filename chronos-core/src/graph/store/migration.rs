@@ -39,17 +39,16 @@ pub fn is_symlink_or_reparse_point(path: &Path) -> Result<bool, StoreError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(StoreError::Io(e)),
     };
-    if meta.file_type().is_symlink() {
-        return Ok(true);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return Ok(true);
-        }
+        Ok(meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
     }
-    Ok(false)
+    #[cfg(not(windows))]
+    {
+        Ok(meta.file_type().is_symlink())
+    }
 }
 
 /// Validate that `<workspace_root>/.chronos` (and any existing SQLite DB files inside it)
