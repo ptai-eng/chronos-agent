@@ -106,12 +106,10 @@ pub async fn execute_edit_symbol(
     let edit = build_symbol_text_edit(&fresh, &target, req.operation, &req.new_code)?;
     let candidate_source = apply_edits_in_memory(&fresh.source, std::slice::from_ref(&edit))?;
 
-    let file_rel = fresh
-        .abs_path
-        .strip_prefix(&session.workspace_root)
-        .unwrap_or(&fresh.abs_path)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let file_rel = crate::graph::schema::normalize_graph_path(
+        &fresh.abs_path,
+        Some(&session.workspace_root),
+    );
     let unified_diff = generate_unified_diff(&file_rel, &fresh.source, &candidate_source);
 
     // Stage 1: In-Memory Tree-sitter Syntax Gate (never writes broken syntax to disk)
@@ -453,20 +451,29 @@ fn resolve_graph_dependents(
     target: &FreshSymbolSpan,
     requested_symbol: &str,
 ) -> (Vec<String>, Vec<VerificationSurface>) {
-    let file_hint = fresh.abs_path.to_string_lossy().replace('\\', "/");
-    let graph_node = session
-        .graph
-        .resolve_first_symbol(requested_symbol, Some(&file_hint))
-        .or_else(|| {
-            session
-                .graph
-                .resolve_first_symbol(&target.qualified_name, Some(&file_hint))
-        })
-        .or_else(|| {
-            session
-                .graph
-                .resolve_first_symbol(&target.name, Some(&file_hint))
-        });
+    let file_hint = crate::graph::schema::normalize_graph_path(
+        &fresh.abs_path,
+        Some(&session.workspace_root),
+    );
+    let hint_key =
+        crate::ast::atomic_writer::canonical_dedup_key(std::path::Path::new(&file_hint));
+    let resolve_in_file = |query: &str| {
+        session
+            .graph
+            .resolve_symbols(query, Some(&file_hint))
+            .into_iter()
+            .find(|node| {
+                let node_rel = crate::graph::schema::normalize_graph_path(
+                    &node.location.file,
+                    Some(&session.workspace_root),
+                );
+                crate::ast::atomic_writer::canonical_dedup_key(std::path::Path::new(&node_rel))
+                    == hint_key
+            })
+    };
+    let graph_node = resolve_in_file(requested_symbol)
+        .or_else(|| resolve_in_file(&target.qualified_name))
+        .or_else(|| resolve_in_file(&target.name));
 
     let Some(node) = graph_node else {
         return (Vec::new(), Vec::new());
@@ -706,5 +713,38 @@ mod tests {
         let disk = std::fs::read_to_string(&file).unwrap();
         assert!(disk.contains("    def helper_before(self):\n        return 0\n    def target(self):"));
         assert!(disk.contains("    def target(self):\n        return 1\n\n    def helper_after(self):\n        return 2"));
+    }
+
+    #[tokio::test]
+    async fn test_unindexed_file_does_not_inherit_callers_from_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let indexed = dir.path().join("src").join("existing.rs");
+        let unindexed = dir.path().join("src").join("fresh_new.rs");
+        std::fs::create_dir_all(indexed.parent().unwrap()).unwrap();
+        std::fs::write(
+            &indexed,
+            "pub fn process(x: i32) -> i32 {\n    x\n}\n\npub fn caller() -> i32 {\n    process(1)\n}\n",
+        )
+        .unwrap();
+        let mut session = WorkspaceSession::open_in_memory(dir.path().to_path_buf(), false);
+        session.ensure_indexed(None, 100).unwrap();
+
+        std::fs::write(&unindexed, "pub fn process(x: i32) -> i32 {\n    x + 1\n}\n").unwrap();
+        let outcome = execute_edit_symbol(
+            &mut session,
+            EditSymbolRequest {
+                symbol: "process".to_string(),
+                file: unindexed,
+                operation: EditOperation::ReplaceBody,
+                new_code: "pub fn process(x: i32, y: i32) -> i32 {\n    x + y\n}".to_string(),
+                dry_run: true,
+                force: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.file, "src/fresh_new.rs");
+        assert_eq!(outcome.fan_in, 0);
+        assert!(outcome.affected_callers.is_empty());
     }
 }

@@ -5,14 +5,52 @@
 //! up-to-date knowledge graph without having to call `chronos_analyze_file`.
 
 use crate::state::SharedState;
-use chronos_core::ast::dispatcher::LanguageDispatcher;
+use chronos_core::{
+    ast::{atomic_writer::meta_is_symlink_or_reparse, dispatcher::LanguageDispatcher},
+    graph::store::compute_bytes_xxhash64,
+    session::strip_windows_verbatim,
+};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
+
+enum WatcherDiskState {
+    File { hex: String, xxh64: Option<u64> },
+    Missing,
+    Skip,
+}
+
+fn inspect_watcher_path(path: &Path) -> WatcherDiskState {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return WatcherDiskState::Missing,
+        Err(e) => {
+            debug!("Skipping unreadable watcher path {}: {}", path.display(), e);
+            return WatcherDiskState::Skip;
+        }
+    };
+    if meta_is_symlink_or_reparse(&meta) || !meta.is_file() {
+        debug!("Skipping non-regular or symlink watcher path {}", path.display());
+        return WatcherDiskState::Skip;
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let hex = compute_bytes_xxhash64(&bytes);
+            let xxh64 = u64::from_str_radix(&hex, 16).ok();
+            WatcherDiskState::File { hex, xxh64 }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => WatcherDiskState::Missing,
+        Err(e) => {
+            debug!("Transient read error for watcher path {}: {}", path.display(), e);
+            WatcherDiskState::Skip
+        }
+    }
+}
 
 pub struct FileWatcher {
     handle: JoinHandle<()>,
@@ -44,6 +82,7 @@ impl FileWatcher {
         watcher.watch(&current_root, RecursiveMode::Recursive)?;
 
         let handle = tokio::spawn(async move {
+            let tx_quiesce_counter = state.read().await.session.tx_quiesce_counter();
             let mut pending: HashSet<PathBuf> = HashSet::new();
             let debounce = Duration::from_millis(300);
             let mut last_event = Instant::now();
@@ -98,36 +137,108 @@ impl FileWatcher {
 
                 // Flush pending files after debounce window
                 if !pending.is_empty() && last_event.elapsed() >= debounce {
-                    let paths: Vec<PathBuf> = pending.drain().collect();
+                    // Check quiesce counter BEFORE draining so mid-tx external edits are preserved.
+                    if tx_quiesce_counter.load(Ordering::Acquire) > 0 {
+                        debug!(
+                            "Deferring {} pending file watcher events while transaction is active",
+                            pending.len()
+                        );
+                        continue;
+                    }
                     if state.read().await.session.readonly {
+                        pending.clear();
                         debug!("Skipping file watcher sync in --readonly mode");
                         continue;
                     }
+                    let paths: Vec<PathBuf> = pending.drain().collect();
                     debug!("Auto-syncing {} changed files via WorkspaceSession", paths.len());
 
-                    for path in paths {
+                    let mut requeue: Vec<PathBuf> = Vec::new();
+                    for (idx, path) in paths.iter().enumerate() {
+                        if tx_quiesce_counter.load(Ordering::Acquire) > 0 {
+                            requeue.extend(paths[idx..].iter().cloned());
+                            break;
+                        }
                         let mut st = state.write().await;
                         if st.session.readonly {
                             break;
                         }
-                        if path.exists() {
-                            match st.session.index_file(&path).await {
-                                Ok(report) => {
-                                    info!(
-                                        "Auto-synced {} ({} symbols, {} edges)",
-                                        path.display(),
-                                        report.nodes_inserted,
-                                        report.edges_added
+                        if st.session.tx_quiesce_counter().load(Ordering::Acquire) > 0 {
+                            requeue.extend(paths[idx..].iter().cloned());
+                            break;
+                        }
+
+                        match inspect_watcher_path(path) {
+                            WatcherDiskState::Skip => continue,
+                            WatcherDiskState::File { hex, xxh64 } => {
+                                let canonical_path = path
+                                    .canonicalize()
+                                    .map(strip_windows_verbatim)
+                                    .unwrap_or_else(|_| path.clone());
+                                if st.session.is_watcher_echo_suppressed(&canonical_path, xxh64) {
+                                    debug!(
+                                        "Suppressed watcher echo for {} (digest={:?})",
+                                        canonical_path.display(),
+                                        xxh64
                                     );
+                                    continue;
                                 }
-                                Err(e) => {
-                                    warn!("Auto-sync skipped/failed for {:?}: {}", path, e);
+                                if st.session.indexed_hash_for_path(&canonical_path)
+                                    == Some(hex.as_str())
+                                {
+                                    debug!(
+                                        "Skipping unchanged watcher file {} (xxHash64={})",
+                                        canonical_path.display(),
+                                        hex
+                                    );
+                                    continue;
+                                }
+                                match st.session.index_file(&canonical_path).await {
+                                    Ok(report) => {
+                                        if !report.skipped_unchanged {
+                                            info!(
+                                                "Auto-synced {} ({} symbols, {} edges)",
+                                                canonical_path.display(),
+                                                report.nodes_inserted,
+                                                report.edges_added
+                                            );
+                                        }
+                                    }
+                                    Err(e) => {
+                                        warn!(
+                                            "Auto-sync skipped/failed for {:?}: {}",
+                                            canonical_path, e
+                                        );
+                                    }
                                 }
                             }
-                        } else {
-                            st.session.evict_file(&path);
-                            info!("Evicted deleted file {} from graph", path.display());
+                            WatcherDiskState::Missing => {
+                                if st.session.is_watcher_echo_suppressed(path, None) {
+                                    debug!(
+                                        "Suppressed watcher deletion echo for {}",
+                                        path.display()
+                                    );
+                                    continue;
+                                }
+                                if st.session.indexed_hash_for_path(path).is_some() {
+                                    st.session.evict_file(path);
+                                    info!("Evicted deleted file {} from graph", path.display());
+                                } else {
+                                    debug!(
+                                        "Ignoring watcher deletion for untracked path {}",
+                                        path.display()
+                                    );
+                                }
+                            }
                         }
+                    }
+
+                    if !requeue.is_empty() {
+                        pending.extend(requeue);
+                        debug!(
+                            "Re-queued {} watcher events interrupted by active transaction",
+                            pending.len()
+                        );
                     }
                 }
             }

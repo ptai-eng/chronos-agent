@@ -4,11 +4,11 @@ use super::{
     migration::{prepare_sqlite_storage, MigrationReport},
     schema_ddl::{edge_kind_to_str, init_writer_schema},
     sqlite_codec::{
-        bind_and_exec_node, build_safe_fts_query, exec_edge_upsert, exec_telemetry_upsert,
-        load_edge_row_into_graph, row_to_chronos_node, row_to_co_change, row_to_file_hash,
-        row_to_fts_hit, write_graph_meta_tx, INSERT_NODE_SQL, SEARCH_FTS_SQL, SELECT_EDGES_SQL,
-        SELECT_NODES_SQL, UPSERT_CO_CHANGE_SQL, UPSERT_EDGE_GUARDED_SQL, UPSERT_FILE_HASH_SQL,
-        UPSERT_TELEMETRY_SQL,
+        bind_and_exec_node, build_safe_fts_query, collect_pre_delete_call_neighbors_tx,
+        exec_edge_upsert, exec_telemetry_upsert, load_edge_row_into_graph, row_to_chronos_node,
+        row_to_co_change, row_to_file_hash, row_to_fts_hit, sync_affected_neighbor_metrics_tx,
+        write_graph_meta_tx, INSERT_NODE_SQL, SEARCH_FTS_SQL, SELECT_EDGES_SQL, SELECT_NODES_SQL,
+        UPSERT_CO_CHANGE_SQL, UPSERT_EDGE_GUARDED_SQL, UPSERT_FILE_HASH_SQL, UPSERT_TELEMETRY_SQL,
     },
     sqlite_query::{execute_sandboxed_sql_file, execute_sandboxed_sql_on_conn},
     FileDelta, FileHashRecord, FtsHit, GraphPersistBatch, GraphStore, LoadReport, PersistStats,
@@ -435,6 +435,7 @@ impl GraphStore for SqliteGraphStore {
         let incremental_fts = deltas.len() <= 64;
         let mut nodes_written = 0usize;
         let mut edges_written = 0usize;
+        let pre_neighbors = collect_pre_delete_call_neighbors_tx(&tx, deltas)?;
 
         {
             let mut sel_fts = tx.prepare_cached(
@@ -507,6 +508,8 @@ impl GraphStore for SqliteGraphStore {
                 }
             }
         }
+
+        sync_affected_neighbor_metrics_tx(&tx, deltas, pre_neighbors)?;
 
         if let Some(last) = deltas.last() {
             write_graph_meta_tx(

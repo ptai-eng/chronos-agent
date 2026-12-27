@@ -6,6 +6,7 @@
 
 use crate::{
     ast::{
+        atomic_writer::{canonical_dedup_key, meta_is_symlink_or_reparse},
         dispatcher::LanguageDispatcher,
         edit::FreshParsedFile,
         refactor::{execute_refactor_symbol, RefactorSymbolOutcome, RefactorSymbolRequest},
@@ -31,7 +32,8 @@ use crate::{
 #[path = "session_paths.rs"]
 mod paths;
 pub use paths::{
-    collect_supported_files, normalize_workspace_root, strip_windows_verbatim, IGNORED_DIR_NAMES,
+    collect_supported_files, normalize_workspace_root, strip_windows_verbatim,
+    validate_writable_workspace_path, IGNORED_DIR_NAMES,
 };
 use paths::resolve_nonexistent_within_workspace;
 
@@ -39,8 +41,42 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
+
+/// TTL for post-transaction `FileWatcher` echo-suppression entries.
+pub const WATCHER_ECHO_SUPPRESSION_TTL: Duration = Duration::from_millis(1500);
+
+/// RAII guard that increments `tx_quiesce_counter` on creation and decrements it
+/// with `Release` ordering on `Drop`, quiescing background `FileWatcher` flushes
+/// for the lifetime of an atomic transaction (including unwind on panic).
+#[derive(Debug)]
+pub struct WatcherSuppressionGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl WatcherSuppressionGuard {
+    pub fn new(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self { counter }
+    }
+}
+
+impl Drop for WatcherSuppressionGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::Release);
+    }
+}
+
+fn normalized_dedup_key(graph: &ChronosGraph, path: &Path) -> String {
+    let rel = graph.normalize_file_path(path);
+    let disk = graph.resolve_disk_path(Path::new(&rel));
+    canonical_dedup_key(&disk)
+}
 
 /// Summary of a workspace or scoped batch index operation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -84,6 +120,8 @@ pub struct WorkspaceSession {
     /// Tracks last indexed `xxHash64` per canonical file path so `FileWatcher` bursts
     /// after direct AST writes skip redundant re-parsing in <0.2ms.
     pub last_indexed_hashes: HashMap<PathBuf, String>,
+    tx_quiesce_counter: Arc<AtomicUsize>,
+    watcher_echo_suppression: Mutex<HashMap<String, (Option<u64>, Instant)>>,
 }
 
 impl WorkspaceSession {
@@ -127,6 +165,8 @@ impl WorkspaceSession {
             persisted_gen: 0,
             last_migration,
             last_indexed_hashes,
+            tx_quiesce_counter: Arc::new(AtomicUsize::new(0)),
+            watcher_echo_suppression: Mutex::new(HashMap::new()),
         })
     }
 
@@ -143,6 +183,8 @@ impl WorkspaceSession {
             persisted_gen: 0,
             last_migration: None,
             last_indexed_hashes: HashMap::new(),
+            tx_quiesce_counter: Arc::new(AtomicUsize::new(0)),
+            watcher_echo_suppression: Mutex::new(HashMap::new()),
         }
     }
 
@@ -161,6 +203,10 @@ impl WorkspaceSession {
         self.persisted_gen = reopened.persisted_gen;
         self.last_migration = reopened.last_migration;
         self.last_indexed_hashes = reopened.last_indexed_hashes;
+        self.watcher_echo_suppression
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         Ok(())
     }
 
@@ -195,6 +241,76 @@ impl WorkspaceSession {
             );
         }
         Ok(())
+    }
+
+    /// Shared transaction quiesce counter observed by background `FileWatcher`.
+    pub fn tx_quiesce_counter(&self) -> Arc<AtomicUsize> {
+        Arc::clone(&self.tx_quiesce_counter)
+    }
+
+    /// Acquire an RAII guard that quiesces background `FileWatcher` flushes until dropped.
+    pub fn acquire_watcher_suppression_guard(&self) -> WatcherSuppressionGuard {
+        WatcherSuppressionGuard::new(Arc::clone(&self.tx_quiesce_counter))
+    }
+
+    /// Record an expected post-transaction disk digest (`None` for deleted/rolled-back
+    /// files) so OS file-watcher echo bursts arriving within `1500 ms` are suppressed.
+    pub fn record_watcher_echo(&self, abs_path: &Path, expected_xxh64: Option<u64>) {
+        let now = Instant::now();
+        let key = normalized_dedup_key(&self.graph, abs_path);
+        let mut map = self
+            .watcher_echo_suppression
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, (_, recorded_at)| {
+            now.saturating_duration_since(*recorded_at) < WATCHER_ECHO_SUPPRESSION_TTL
+        });
+        map.insert(key, (expected_xxh64, now));
+    }
+
+    /// Return `true` when `abs_path` has a non-expired echo-suppression entry whose
+    /// expected `xxHash64` digest matches `current_xxh64` (`None` when file is absent).
+    pub fn is_watcher_echo_suppressed(
+        &self,
+        abs_path: &Path,
+        current_xxh64: Option<u64>,
+    ) -> bool {
+        let now = Instant::now();
+        let key = normalized_dedup_key(&self.graph, abs_path);
+        let mut map = self
+            .watcher_echo_suppression
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, (_, recorded_at)| {
+            now.saturating_duration_since(*recorded_at) < WATCHER_ECHO_SUPPRESSION_TTL
+        });
+        map.get(&key)
+            .is_some_and(|(expected, _)| *expected == current_xxh64)
+    }
+
+    /// Look up the last indexed `xxHash64` hex digest using O(1) exact/normalized lookup
+    /// with case-folded dedup fallback on Windows.
+    pub fn indexed_hash_for_path(&self, path: &Path) -> Option<&str> {
+        if let Some(h) = self.last_indexed_hashes.get(path) {
+            return Some(h.as_str());
+        }
+        let rel = self.graph.normalize_file_path(path);
+        let disk = self.graph.resolve_disk_path(Path::new(&rel));
+        if let Some(h) = self.last_indexed_hashes.get(&disk) {
+            return Some(h.as_str());
+        }
+        #[cfg(windows)]
+        {
+            let target_key = canonical_dedup_key(&disk);
+            self.last_indexed_hashes
+                .iter()
+                .find(|(k, _)| normalized_dedup_key(&self.graph, k.as_path()) == target_key)
+                .map(|(_, v)| v.as_str())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
     }
 
     /// Return a `GraphStore` handle ready for read-only SQL queries.
@@ -277,14 +393,13 @@ impl WorkspaceSession {
             self.workspace_root.join(candidate)
         };
 
-        let resolved = if joined.exists() {
-            strip_windows_verbatim(
+        let resolved = match std::fs::symlink_metadata(&joined) {
+            Ok(meta) if !meta_is_symlink_or_reparse(&meta) => strip_windows_verbatim(
                 joined
                     .canonicalize()
                     .with_context(|| format!("Failed to canonicalize path {}", joined.display()))?,
-            )
-        } else {
-            resolve_nonexistent_within_workspace(&joined)?
+            ),
+            _ => resolve_nonexistent_within_workspace(&joined)?,
         };
 
         if !resolved.starts_with(&self.workspace_root) {
@@ -420,7 +535,7 @@ impl WorkspaceSession {
         }
 
         let current_hash = compute_file_xxhash64(&abs_path)?;
-        if self.last_indexed_hashes.get(&abs_path) == Some(&current_hash) {
+        if self.indexed_hash_for_path(&abs_path) == Some(current_hash.as_str()) {
             return Ok(FileIndexReport {
                 abs_path,
                 skipped_unchanged: true,
@@ -440,10 +555,30 @@ impl WorkspaceSession {
         let import_refs = parsed.import_refs.len();
         let unresolved_call_sites = parsed.unresolved_call_sites;
 
-        // BUG-02 fix: always evict stale symbols before ingesting updated AST
-        self.graph.remove_nodes_for_file(&abs_path);
-        let nodes_inserted = self.graph.ingest_parsed_module_deferred(&parsed);
-        let edges_added = self.graph.resolve_pending_calls_and_routes();
+        let file_rel = self.graph.normalize_file_path(&abs_path);
+        let pre_tx_file_hashes = self
+            .store
+            .as_ref()
+            .and_then(|s| s.load_file_hashes().ok())
+            .and_then(|mut map| map.remove(&file_rel))
+            .into_iter()
+            .collect();
+
+        // Preserve surviving incoming edges (Ast/Scip/Lsp/Tests), exact fan_out, and baseline counters.
+        let (_backup, replace_report) = self.graph.replace_files_preserving_inbound(
+            std::slice::from_ref(&parsed),
+            pre_tx_file_hashes,
+            (self.dirty_gen, self.persisted_gen),
+        );
+        let nodes_inserted = replace_report.nodes_inserted;
+        let edges_added = replace_report.edges_added;
+        if !replace_report.dangling_inbound_edges.is_empty() {
+            debug!(
+                "{} dangling inbound edge(s) after re-indexing {}",
+                replace_report.dangling_inbound_edges.len(),
+                file_rel
+            );
+        }
         self.mark_dirty();
 
         let breaking_contract_event = self
@@ -453,7 +588,6 @@ impl WorkspaceSession {
 
         if !self.readonly {
             if let Some(ref store) = self.store {
-                let file_rel = self.graph.normalize_file_path(&abs_path);
                 let hash_rec =
                     build_file_hash_record(file_rel.clone(), &abs_path, current_hash.clone());
                 let delta = FileDelta::from_graph(&self.graph, file_rel, Some(&hash_rec));
@@ -467,7 +601,24 @@ impl WorkspaceSession {
                 }
             }
         }
-        self.last_indexed_hashes.insert(abs_path.clone(), current_hash);
+        #[cfg(windows)]
+        {
+            let target_key = normalized_dedup_key(&self.graph, &abs_path);
+            let stale_keys: Vec<PathBuf> = self
+                .last_indexed_hashes
+                .keys()
+                .filter(|k| {
+                    k.as_path() != abs_path.as_path()
+                        && normalized_dedup_key(&self.graph, k.as_path()) == target_key
+                })
+                .cloned()
+                .collect();
+            for stale in stale_keys {
+                self.last_indexed_hashes.remove(&stale);
+            }
+        }
+        self.last_indexed_hashes
+            .insert(abs_path.clone(), current_hash);
 
         Ok(FileIndexReport {
             abs_path,
@@ -486,18 +637,68 @@ impl WorkspaceSession {
     }
 
     /// Evict nodes and persisted delta when a tracked workspace file is deleted.
+    /// Normalizes and case-folds paths on Windows so `Foo.rs` vs `foo.rs` and
+    /// relative vs absolute paths evict consistently from graph, caches, and SQLite.
     /// In `--readonly` mode, strictly avoids any on-disk persistence writes.
     pub fn evict_file(&mut self, file_path: &Path) {
-        self.last_indexed_hashes.remove(file_path);
-        let disk_path = self.graph.resolve_disk_path(file_path);
-        self.last_indexed_hashes.remove(&disk_path);
-        self.graph.remove_nodes_for_file(file_path);
+        let target_key = normalized_dedup_key(&self.graph, file_path);
+        let mut matching_rels: Vec<String> = Vec::new();
+        let mut matching_paths: std::collections::HashSet<PathBuf> =
+            std::collections::HashSet::new();
+
+        for node in self.graph.all_nodes() {
+            if normalized_dedup_key(&self.graph, &node.location.file) == target_key {
+                let rel = self.graph.normalize_file_path(&node.location.file);
+                matching_paths.insert(PathBuf::from(&rel));
+                matching_rels.push(rel);
+            }
+        }
+
+        let stale_hash_keys: Vec<PathBuf> = self
+            .last_indexed_hashes
+            .keys()
+            .filter(|k| normalized_dedup_key(&self.graph, k.as_path()) == target_key)
+            .cloned()
+            .collect();
+        for key in stale_hash_keys {
+            let rel = self.graph.normalize_file_path(&key);
+            matching_paths.insert(PathBuf::from(&rel));
+            matching_rels.push(rel);
+            self.last_indexed_hashes.remove(&key);
+        }
+
+        {
+            let now = Instant::now();
+            let mut echo = self
+                .watcher_echo_suppression
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            echo.retain(|_, (_, recorded_at)| {
+                now.saturating_duration_since(*recorded_at) < WATCHER_ECHO_SUPPRESSION_TTL
+            });
+            echo.remove(&target_key);
+        }
+
+        let fallback_rel = self.graph.normalize_file_path(file_path);
+        matching_paths.insert(PathBuf::from(&fallback_rel));
+        matching_rels.push(fallback_rel);
+        matching_rels.sort_unstable();
+        matching_rels.dedup();
+
+        self.graph.remove_nodes_for_files(&matching_paths);
         self.mark_dirty();
         if !self.readonly {
             if let Some(ref store) = self.store {
-                let file_rel = self.graph.normalize_file_path(file_path);
-                let delta = FileDelta::from_graph(&self.graph, file_rel, None);
-                match store.apply_file_delta(&delta) {
+                let deltas: Vec<FileDelta<'_>> = matching_rels
+                    .iter()
+                    .map(|rel| FileDelta::from_graph(&self.graph, rel.clone(), None))
+                    .collect();
+                let res = if deltas.len() == 1 {
+                    store.apply_file_delta(&deltas[0])
+                } else {
+                    store.apply_multi_file_delta(&deltas)
+                };
+                match res {
                     Ok(_) => self.mark_persisted(),
                     Err(e) => warn!(
                         "Failed to evict deleted file {} from SQLite store: {}",

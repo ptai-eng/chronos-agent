@@ -6,17 +6,21 @@ use super::{
         build_search_tokens, edge_kind_to_str, node_kind_to_str, str_to_edge_kind,
         str_to_node_kind, GRAPH_SCHEMA_VERSION,
     },
-    FileHashRecord, FtsHit, TelemetryUpsertRow,
+    FileDelta, FileHashRecord, FtsHit, TelemetryUpsertRow,
 };
 use crate::graph::{
     git_coupling::CoChangePair,
     schema::{
-        ChronosEdge, ChronosNode, EdgeProvenance, NodeId, SourceLocation, StaticHeuristics,
-        TelemetrySnapshot,
+        ChronosEdge, ChronosNode, EdgeKind, EdgeProvenance, NodeId, SourceLocation,
+        StaticHeuristics, TelemetrySnapshot,
     },
 };
 use chrono::{DateTime, Utc};
+use petgraph::algo::tarjan_scc;
+use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::visit::EdgeRef;
 use rusqlite::{params, CachedStatement, Row, Transaction};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 pub(super) const SELECT_NODES_SQL: &str = "\
@@ -395,6 +399,223 @@ pub(super) fn row_to_fts_hit(r: &Row<'_>) -> Result<FtsHit, rusqlite::Error> {
         file: r.get(4)?,
         rank: r.get(5)?,
     })
+}
+
+pub(super) const UPDATE_NEIGHBOR_METRICS_SQL: &str = "\
+UPDATE nodes SET \
+    fan_in = ?2, fan_out = ?3, transitive_loop_depth = ?4, is_recursive = ?5 \
+WHERE id = ?1";
+
+const SELECT_CALL_NEIGHBORS_FOR_FILE_SQL: &str = "\
+SELECT e.to_id FROM nodes n JOIN edges e ON e.from_id = n.id WHERE n.file = ?1 AND e.kind = 'CALLS' \
+UNION \
+SELECT e.from_id FROM nodes n JOIN edges e ON e.to_id = n.id WHERE n.file = ?1 AND e.kind = 'CALLS'";
+
+struct SccNodeRow {
+    id: String,
+    file: String,
+    own_loop_depth: u32,
+    old_fan_in: u32,
+    old_fan_out: u32,
+    old_trans: u32,
+    old_rec: bool,
+}
+
+/// Update one untouched neighbor node's graph-derived call metrics in SQLite.
+pub(super) fn exec_neighbor_metrics_update(
+    stmt: &mut CachedStatement<'_>,
+    node_id: &str,
+    fan_in: u32,
+    fan_out: u32,
+    transitive_loop_depth: u32,
+    is_recursive: bool,
+) -> Result<usize, rusqlite::Error> {
+    stmt.execute(params![
+        node_id,
+        fan_in as i64,
+        fan_out as i64,
+        transitive_loop_depth as i64,
+        i64::from(is_recursive),
+    ])
+}
+
+/// Collect node IDs connected by `CALLS` edges to files in `deltas` before Pass 1 deletes them
+/// (so `ON DELETE CASCADE` drops never hide neighbors whose `fan_in`/`fan_out`/SCC changed).
+pub(super) fn collect_pre_delete_call_neighbors_tx(
+    tx: &Transaction<'_>,
+    deltas: &[FileDelta<'_>],
+) -> Result<HashSet<String>, rusqlite::Error> {
+    let mut neighbors = HashSet::new();
+    let mut stmt = tx.prepare_cached(SELECT_CALL_NEIGHBORS_FOR_FILE_SQL)?;
+    for delta in deltas {
+        let rows = stmt.query_map([&delta.file_rel], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            neighbors.insert(row?);
+        }
+    }
+    Ok(neighbors)
+}
+
+/// Recompute and persist exact `fan_in`, `fan_out`, `transitive_loop_depth`, and `is_recursive`
+/// for affected untouched neighbor nodes inside `apply_multi_file_delta`'s WAL transaction.
+/// Mirrors `ChronosGraph::recompute_transitive_loop_depths_scc` (`algorithms.rs:621-720`).
+pub(super) fn sync_affected_neighbor_metrics_tx(
+    tx: &Transaction<'_>,
+    deltas: &[FileDelta<'_>],
+    mut candidate_ids: HashSet<String>,
+) -> Result<usize, rusqlite::Error> {
+    for delta in deltas {
+        for (src, dst, edge) in &delta.incident_edges {
+            if edge.kind == EdgeKind::Calls {
+                candidate_ids.insert(src.0.clone());
+                candidate_ids.insert(dst.0.clone());
+            }
+        }
+    }
+    if candidate_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let touched_files: HashSet<&str> = deltas.iter().map(|d| d.file_rel.as_str()).collect();
+    let mut nodes: Vec<SccNodeRow> = Vec::new();
+    let mut id_to_cidx: HashMap<String, NodeIndex> = HashMap::new();
+    let mut call_graph: DiGraph<usize, u32> = DiGraph::new();
+
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT id, file, loop_depth, fan_in, fan_out, transitive_loop_depth, is_recursive \
+             FROM nodes ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SccNodeRow {
+                id: r.get(0)?,
+                file: r.get(1)?,
+                own_loop_depth: r.get::<_, i64>(2)?.max(0) as u32,
+                old_fan_in: r.get::<_, i64>(3)?.max(0) as u32,
+                old_fan_out: r.get::<_, i64>(4)?.max(0) as u32,
+                old_trans: r.get::<_, i64>(5)?.max(0) as u32,
+                old_rec: r.get::<_, i64>(6)? != 0,
+            })
+        })?;
+        for row in rows {
+            let row = row?;
+            let row_idx = nodes.len();
+            let c_idx = call_graph.add_node(row_idx);
+            id_to_cidx.insert(row.id.clone(), c_idx);
+            nodes.push(row);
+        }
+    }
+
+    let has_untouched_candidate = candidate_ids.iter().any(|id| {
+        id_to_cidx
+            .get(id)
+            .is_some_and(|&ci| !touched_files.contains(nodes[ci.index()].file.as_str()))
+    });
+    if !has_untouched_candidate {
+        return Ok(0);
+    }
+
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT from_id, to_id, call_loop_depth FROM edges WHERE kind = 'CALLS'",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let from_id = row.get_ref(0)?.as_str()?;
+            let to_id = row.get_ref(1)?.as_str()?;
+            let loop_d = row.get::<_, i64>(2)?.max(0) as u32;
+            if let (Some(&u), Some(&v)) = (id_to_cidx.get(from_id), id_to_cidx.get(to_id)) {
+                call_graph.add_edge(u, v, loop_d);
+            }
+        }
+    }
+
+    let n = nodes.len();
+    let sccs = tarjan_scc(&call_graph);
+    let mut scc_id = vec![usize::MAX; n];
+    for (cid, comp) in sccs.iter().enumerate() {
+        for &u in comp {
+            scc_id[u.index()] = cid;
+        }
+    }
+
+    let mut trans: Vec<u32> = nodes.iter().map(|r| r.own_loop_depth).collect();
+    let mut is_recursive = vec![false; n];
+    for (cid, comp) in sccs.iter().enumerate() {
+        if comp.len() == 1 {
+            let u = comp[0];
+            let mut base = nodes[u.index()].own_loop_depth;
+            let mut has_self_edge = false;
+            let mut self_in_loop = false;
+            for edge in call_graph.edges_directed(u, petgraph::Direction::Outgoing) {
+                let v = edge.target();
+                let d = *edge.weight();
+                if v == u {
+                    has_self_edge = true;
+                    if d > 0 {
+                        self_in_loop = true;
+                    }
+                } else {
+                    base = base.max(d.saturating_add(trans[v.index()]));
+                }
+            }
+            if has_self_edge {
+                is_recursive[u.index()] = true;
+            }
+            trans[u.index()] = base.saturating_add(u32::from(self_in_loop)).min(10);
+        } else {
+            let mut base = 0u32;
+            let mut has_intra_loop_call = false;
+            for &u in comp {
+                is_recursive[u.index()] = true;
+                base = base.max(nodes[u.index()].own_loop_depth);
+                for edge in call_graph.edges_directed(u, petgraph::Direction::Outgoing) {
+                    let v = edge.target();
+                    let d = *edge.weight();
+                    if scc_id[v.index()] == cid {
+                        if d > 0 {
+                            has_intra_loop_call = true;
+                        }
+                    } else {
+                        base = base.max(d.saturating_add(trans[v.index()]));
+                    }
+                }
+            }
+            let scc_trans = base.saturating_add(u32::from(has_intra_loop_call)).min(10);
+            for &u in comp {
+                trans[u.index()] = scc_trans;
+            }
+        }
+    }
+
+    let mut updated = 0usize;
+    let mut upd_stmt = tx.prepare_cached(UPDATE_NEIGHBOR_METRICS_SQL)?;
+    for (idx, row) in nodes.iter().enumerate() {
+        if touched_files.contains(row.file.as_str()) {
+            continue;
+        }
+        let c_idx = NodeIndex::new(idx);
+        let new_trans = trans[idx];
+        let new_rec = is_recursive[idx];
+        let is_direct = candidate_ids.contains(&row.id);
+        if !is_direct && new_trans == row.old_trans && new_rec == row.old_rec {
+            continue;
+        }
+        let fin = call_graph
+            .edges_directed(c_idx, petgraph::Direction::Incoming)
+            .count() as u32;
+        let fout = call_graph
+            .edges_directed(c_idx, petgraph::Direction::Outgoing)
+            .count() as u32;
+        if fin != row.old_fan_in
+            || fout != row.old_fan_out
+            || new_trans != row.old_trans
+            || new_rec != row.old_rec
+        {
+            updated += exec_neighbor_metrics_update(&mut upd_stmt, &row.id, fin, fout, new_trans, new_rec)?;
+        }
+    }
+    Ok(updated)
 }
 
 pub(super) fn build_safe_fts_query(raw: &str) -> String {
