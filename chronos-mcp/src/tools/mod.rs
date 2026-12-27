@@ -1,9 +1,10 @@
-//! # Tools module — all 14 CHRONOS MCP tools
+//! # Tools module — all 15 CHRONOS MCP tools
 //!
 //! Tool schemas are defined once in `chronos_core::registry::ToolRegistry`
 //! and surfaced here via `crate::registry::McpToolRegistry`.
 
 pub mod analyze_file;
+pub mod apply_plan;
 pub mod blast_radius;
 pub mod contract_status;
 pub mod edit_symbol;
@@ -26,6 +27,7 @@ pub fn all_tools() -> Vec<McpTool> {
 }
 
 pub use analyze_file::handle_analyze_file;
+pub use apply_plan::handle_apply_plan;
 pub use blast_radius::handle_blast_radius;
 pub use contract_status::handle_contract_status;
 pub use edit_symbol::handle_edit_symbol;

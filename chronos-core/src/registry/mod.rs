@@ -10,10 +10,10 @@ mod params;
 
 use anyhow::Result;
 use params::{
-    ANALYZE_FILE_PARAMS, BLAST_RADIUS_PARAMS, CONTRACT_STATUS_PARAMS, EDIT_SYMBOL_PARAMS,
-    EXPLORE_PARAMS, GENERATE_AGENTS_MD_PARAMS, GET_ARCHITECTURE_PARAMS, GET_SNIPPET_PARAMS,
-    HYDRATE_TELEMETRY_PARAMS, MUTATION_GATE_PARAMS, QUERY_GRAPH_PARAMS, QUERY_HOTSPOTS_PARAMS,
-    REFACTOR_SYMBOL_PARAMS, SEARCH_GRAPH_PARAMS,
+    ANALYZE_FILE_PARAMS, APPLY_PLAN_PARAMS, BLAST_RADIUS_PARAMS, CONTRACT_STATUS_PARAMS,
+    EDIT_SYMBOL_PARAMS, EXPLORE_PARAMS, GENERATE_AGENTS_MD_PARAMS, GET_ARCHITECTURE_PARAMS,
+    GET_SNIPPET_PARAMS, HYDRATE_TELEMETRY_PARAMS, MUTATION_GATE_PARAMS, QUERY_GRAPH_PARAMS,
+    QUERY_HOTSPOTS_PARAMS, REFACTOR_SYMBOL_PARAMS, SEARCH_GRAPH_PARAMS,
 };
 use serde_json::{json, Map, Value};
 
@@ -73,6 +73,89 @@ pub struct ParamSpec {
     pub default_val: Option<DefaultVal>,
     pub required_in_mcp: bool,
     pub nullable_in_strict: bool,
+    /// Nested object properties when `json_type == "array"` holds structured objects.
+    pub item_fields: Option<&'static [ParamSpec]>,
+}
+
+impl ParamSpec {
+    /// Default scalar parameter template (`item_fields: None`).
+    pub const SCALAR: Self = Self {
+        name: "",
+        json_type: "string",
+        description: None,
+        enum_values: None,
+        default_val: None,
+        required_in_mcp: false,
+        nullable_in_strict: false,
+        item_fields: None,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SchemaMode {
+    Mcp,
+    OpenAiStrict,
+    Anthropic,
+    Gemini,
+}
+
+fn render_object_schema(fields: &[ParamSpec], mode: SchemaMode) -> Value {
+    let mut props = Map::new();
+    let mut required = Vec::new();
+    for p in fields {
+        if mode == SchemaMode::OpenAiStrict {
+            assert!(
+                !(p.nullable_in_strict && p.enum_values.is_some()),
+                "OpenAI strict schema forbids combining nullable type array with enum for '{}'",
+                p.name
+            );
+        }
+        let mut obj = Map::new();
+        let ty = match mode {
+            SchemaMode::OpenAiStrict | SchemaMode::Anthropic if p.nullable_in_strict => {
+                json!([p.json_type, "null"])
+            }
+            _ => Value::String(p.json_type.to_string()),
+        };
+        obj.insert("type".to_string(), ty);
+        if mode == SchemaMode::Gemini && p.nullable_in_strict {
+            obj.insert("nullable".to_string(), Value::Bool(true));
+        }
+        if p.json_type == "array" {
+            let items = if let Some(nested) = p.item_fields {
+                render_object_schema(nested, mode)
+            } else {
+                json!({ "type": "string" })
+            };
+            obj.insert("items".to_string(), items);
+        }
+        if let Some(desc) = p.description {
+            obj.insert("description".to_string(), Value::String(desc.to_string()));
+        }
+        if let Some(enums) = p.enum_values {
+            obj.insert(
+                "enum".to_string(),
+                Value::Array(enums.iter().map(|e| Value::String((*e).to_string())).collect()),
+            );
+        }
+        if mode == SchemaMode::Mcp {
+            if let Some(def) = p.default_val {
+                obj.insert("default".to_string(), def.to_json());
+            }
+        }
+        props.insert(p.name.to_string(), Value::Object(obj));
+        if mode == SchemaMode::OpenAiStrict || p.required_in_mcp {
+            required.push(Value::String(p.name.to_string()));
+        }
+    }
+    let mut schema = Map::new();
+    schema.insert("type".to_string(), Value::String("object".to_string()));
+    schema.insert("properties".to_string(), Value::Object(props));
+    schema.insert("required".to_string(), Value::Array(required));
+    if mode == SchemaMode::OpenAiStrict {
+        schema.insert("additionalProperties".to_string(), Value::Bool(false));
+    }
+    Value::Object(schema)
 }
 
 /// MCP `ToolAnnotations` behavioral metadata attached to every canonical tool.
@@ -123,145 +206,26 @@ impl ToolSpec {
 
     /// Standard MCP `inputSchema` (`required` contains only mandatory arguments).
     pub fn to_mcp_schema(&self) -> Value {
-        let mut props = Map::new();
-        let mut required = Vec::new();
-        for p in self.params {
-            let mut obj = Map::new();
-            obj.insert("type".to_string(), Value::String(p.json_type.to_string()));
-            if p.json_type == "array" {
-                obj.insert("items".to_string(), json!({ "type": "string" }));
-            }
-            if let Some(desc) = p.description {
-                obj.insert("description".to_string(), Value::String(desc.to_string()));
-            }
-            if let Some(enums) = p.enum_values {
-                obj.insert(
-                    "enum".to_string(),
-                    Value::Array(enums.iter().map(|e| Value::String((*e).to_string())).collect()),
-                );
-            }
-            if let Some(def) = p.default_val {
-                obj.insert("default".to_string(), def.to_json());
-            }
-            props.insert(p.name.to_string(), Value::Object(obj));
-            if p.required_in_mcp {
-                required.push(Value::String(p.name.to_string()));
-            }
-        }
-        json!({
-            "type": "object",
-            "properties": Value::Object(props),
-            "required": Value::Array(required),
-        })
+        render_object_schema(self.params, SchemaMode::Mcp)
     }
 
     /// OpenAI `strict: true` JSON Schema (every property is listed in `required`, optional params allow `"null"`).
     pub fn to_strict_openai_schema(&self) -> Value {
-        let mut props = Map::new();
-        let mut required = Vec::new();
-        for p in self.params {
-            let mut obj = Map::new();
-            let ty = if p.nullable_in_strict {
-                json!([p.json_type, "null"])
-            } else {
-                Value::String(p.json_type.to_string())
-            };
-            obj.insert("type".to_string(), ty);
-            if p.json_type == "array" {
-                obj.insert("items".to_string(), json!({ "type": "string" }));
-            }
-            if let Some(desc) = p.description {
-                obj.insert("description".to_string(), Value::String(desc.to_string()));
-            }
-            if let Some(enums) = p.enum_values {
-                obj.insert(
-                    "enum".to_string(),
-                    Value::Array(enums.iter().map(|e| Value::String((*e).to_string())).collect()),
-                );
-            }
-            props.insert(p.name.to_string(), Value::Object(obj));
-            required.push(Value::String(p.name.to_string()));
-        }
-        json!({
-            "type": "object",
-            "properties": Value::Object(props),
-            "required": Value::Array(required),
-            "additionalProperties": false,
-        })
+        render_object_schema(self.params, SchemaMode::OpenAiStrict)
     }
 
     /// Anthropic Claude `input_schema`.
     pub fn to_anthropic_schema(&self) -> Value {
-        let mut props = Map::new();
-        let mut required = Vec::new();
-        for p in self.params {
-            let mut obj = Map::new();
-            let ty = if p.nullable_in_strict {
-                json!([p.json_type, "null"])
-            } else {
-                Value::String(p.json_type.to_string())
-            };
-            obj.insert("type".to_string(), ty);
-            if p.json_type == "array" {
-                obj.insert("items".to_string(), json!({ "type": "string" }));
-            }
-            if let Some(desc) = p.description {
-                obj.insert("description".to_string(), Value::String(desc.to_string()));
-            }
-            if let Some(enums) = p.enum_values {
-                obj.insert(
-                    "enum".to_string(),
-                    Value::Array(enums.iter().map(|e| Value::String((*e).to_string())).collect()),
-                );
-            }
-            props.insert(p.name.to_string(), Value::Object(obj));
-            if p.required_in_mcp {
-                required.push(Value::String(p.name.to_string()));
-            }
-        }
-        json!({
-            "type": "object",
-            "properties": Value::Object(props),
-            "required": Value::Array(required),
-        })
+        render_object_schema(self.params, SchemaMode::Anthropic)
     }
 
     /// Google Gemini / Vertex AI `parameters` (single OpenAPI scalar `"type"`, optional `"nullable": true`).
     pub fn to_gemini_schema(&self) -> Value {
-        let mut props = Map::new();
-        let mut required = Vec::new();
-        for p in self.params {
-            let mut obj = Map::new();
-            obj.insert("type".to_string(), Value::String(p.json_type.to_string()));
-            if p.json_type == "array" {
-                obj.insert("items".to_string(), json!({ "type": "string" }));
-            }
-            if p.nullable_in_strict {
-                obj.insert("nullable".to_string(), Value::Bool(true));
-            }
-            if let Some(desc) = p.description {
-                obj.insert("description".to_string(), Value::String(desc.to_string()));
-            }
-            if let Some(enums) = p.enum_values {
-                obj.insert(
-                    "enum".to_string(),
-                    Value::Array(enums.iter().map(|e| Value::String((*e).to_string())).collect()),
-                );
-            }
-            props.insert(p.name.to_string(), Value::Object(obj));
-            if p.required_in_mcp {
-                required.push(Value::String(p.name.to_string()));
-            }
-        }
-        json!({
-            "type": "object",
-            "properties": Value::Object(props),
-            "required": Value::Array(required),
-        })
+        render_object_schema(self.params, SchemaMode::Gemini)
     }
 }
 
-/// Single canonical ordered registry of all 14 CHRONOS MCP tools.
+/// Single canonical ordered registry of all 15 CHRONOS MCP tools.
 pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "chronos_analyze_file",
@@ -402,6 +366,19 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
             open_world_hint: false,
         },
         params: REFACTOR_SYMBOL_PARAMS,
+    },
+    ToolSpec {
+        name: "chronos_apply_plan",
+        description: "Execute an atomic multi-file symbolic edit plan with per-symbol optimistic hash verification and a 4-gate post-edit quality delta check (syntax, co-edit-aware contract breaks, O(N^2) loop complexity, and dangling/orphan symbols) before disk commit, with 100% rollback on failure. Use when applying coordinated cross-file changes safely in one transaction instead of sequential edits.",
+        readonly: false,
+        annotations: ToolAnnotationsSpec {
+            title: "Apply Multi-File Edit Plan (Transactional + Quality Gate)",
+            read_only_hint: false,
+            destructive_hint: true,
+            idempotent_hint: false,
+            open_world_hint: false,
+        },
+        params: APPLY_PLAN_PARAMS,
     },
 ];
 
@@ -591,6 +568,81 @@ mod tests {
             .collect()
     }
 
+    fn req_keys(schema: &Value) -> BTreeSet<String> {
+        schema["required"]
+            .as_array()
+            .expect("required array")
+            .iter()
+            .map(|v| v.as_str().expect("required key string").to_string())
+            .collect()
+    }
+
+    fn assert_schema_object_parity(
+        tool_name: &str,
+        path: &str,
+        mcp: &Value,
+        openai: &Value,
+        resp: &Value,
+        anth: &Value,
+        gem: &Value,
+    ) {
+        let keys = prop_keys(mcp);
+        assert_eq!(prop_keys(openai), keys, "OpenAI drift at {tool_name}:{path}");
+        assert_eq!(prop_keys(resp), keys, "Responses drift at {tool_name}:{path}");
+        assert_eq!(prop_keys(anth), keys, "Anthropic drift at {tool_name}:{path}");
+        assert_eq!(prop_keys(gem), keys, "Gemini drift at {tool_name}:{path}");
+
+        // OpenAI strict invariant: all keys required and additionalProperties == false
+        assert_eq!(req_keys(openai), keys, "OpenAI strict required mismatch at {tool_name}:{path}");
+        assert_eq!(req_keys(resp), keys, "Responses strict required mismatch at {tool_name}:{path}");
+        assert_eq!(openai["additionalProperties"], json!(false), "OpenAI missing additionalProperties:false at {tool_name}:{path}");
+        assert_eq!(resp["additionalProperties"], json!(false), "Responses missing additionalProperties:false at {tool_name}:{path}");
+
+        let mcp_req = req_keys(mcp);
+        assert_eq!(req_keys(anth), mcp_req, "Anthropic required mismatch at {tool_name}:{path}");
+        assert_eq!(req_keys(gem), mcp_req, "Gemini required mismatch at {tool_name}:{path}");
+        assert!(gem.get("additionalProperties").is_none(), "Gemini forbids additionalProperties at {tool_name}:{path}");
+
+        for key in &keys {
+            let mp = &mcp["properties"][key];
+            let op = &openai["properties"][key];
+            let rp = &resp["properties"][key];
+            let ap = &anth["properties"][key];
+            let gp = &gem["properties"][key];
+            let sub = format!("{path}.{key}");
+
+            let desc = mp["description"].as_str().unwrap_or("");
+            assert!(!desc.trim().is_empty(), "Missing description at {tool_name}:{sub}");
+
+            for (label, prop) in [("openai", op), ("responses", rp), ("anthropic", ap), ("gemini", gp)] {
+                assert!(prop.get("default").is_none(), "{label} forbids default at {tool_name}:{sub}");
+                assert!(prop.get("minItems").is_none(), "{label} forbids minItems at {tool_name}:{sub}");
+                assert!(prop.get("maxItems").is_none(), "{label} forbids maxItems at {tool_name}:{sub}");
+            }
+
+            let gem_ty = gp["type"].as_str().expect("Gemini type must be scalar string");
+            assert_eq!(gem_ty, gem_ty.to_ascii_lowercase(), "Gemini type must be lowercase at {tool_name}:{sub}");
+            assert!(gp.get("additionalProperties").is_none(), "Gemini forbids additionalProperties on property at {tool_name}:{sub}");
+            if op["type"].is_array() {
+                assert!(op.get("enum").is_none(), "OpenAI strict forbids nullable enum at {tool_name}:{sub}");
+                assert_eq!(gp["nullable"], json!(true), "Gemini must mark nullable:true at {tool_name}:{sub}");
+                assert!(ap["type"].is_array(), "Anthropic must emit nullable type array at {tool_name}:{sub}");
+            }
+
+            if mp["type"] == "array" && mp["items"]["type"] == "object" {
+                assert_schema_object_parity(
+                    tool_name,
+                    &format!("{sub}[]"),
+                    &mp["items"],
+                    &op["items"],
+                    &rp["items"],
+                    &ap["items"],
+                    &gp["items"],
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_zero_schema_drift_across_mcp_openai_responses_anthropic_and_gemini() {
         let mcp_json: Value =
@@ -607,6 +659,8 @@ mod tests {
         let gem_json: Value =
             serde_json::from_str(&ToolRegistry::export_schema(SchemaFormat::Gemini).unwrap())
                 .unwrap();
+        let codex_toml = ToolRegistry::export_schema(SchemaFormat::CodexToml).unwrap();
+        assert!(codex_toml.contains("[mcp_servers.chronos-agent]"));
 
         let mcp_tools = mcp_json["tools"].as_array().unwrap();
         let openai_tools = openai_json.as_array().unwrap();
@@ -614,58 +668,61 @@ mod tests {
         let anth_tools = anth_json.as_array().unwrap();
         let gem_tools = gem_json[0]["functionDeclarations"].as_array().unwrap();
 
-        assert_eq!(mcp_tools.len(), 14);
-        assert_eq!(openai_tools.len(), 14);
-        assert_eq!(resp_tools.len(), 14);
-        assert_eq!(anth_tools.len(), 14);
-        assert_eq!(gem_tools.len(), 14);
+        assert_eq!(mcp_tools.len(), 15);
+        assert_eq!(openai_tools.len(), 15);
+        assert_eq!(resp_tools.len(), 15);
+        assert_eq!(anth_tools.len(), 15);
+        assert_eq!(gem_tools.len(), 15);
 
-        // Read-only filtering hides write tools (#13 & #14) cleanly
+        // Read-only filtering hides write tools (#13, #14 & #15) cleanly
         assert_eq!(ToolRegistry::specs(false).len(), 12);
-        assert_eq!(ToolRegistry::specs(true).len(), 14);
+        assert_eq!(ToolRegistry::specs(true).len(), 15);
 
-        for i in 0..14 {
+        for i in 0..15 {
             let name = mcp_tools[i]["name"].as_str().unwrap();
             assert_eq!(openai_tools[i]["function"]["name"], name);
             assert_eq!(resp_tools[i]["name"], name);
             assert_eq!(anth_tools[i]["name"], name);
             assert_eq!(gem_tools[i]["name"], name);
 
-            let mcp_keys = prop_keys(&mcp_tools[i]["inputSchema"]);
-            assert_eq!(
-                prop_keys(&openai_tools[i]["function"]["parameters"]),
-                mcp_keys,
-                "OpenAI drift for {name}"
-            );
-            assert_eq!(
-                prop_keys(&resp_tools[i]["parameters"]),
-                mcp_keys,
-                "Responses drift for {name}"
-            );
-            assert_eq!(
-                prop_keys(&anth_tools[i]["input_schema"]),
-                mcp_keys,
-                "Anthropic drift for {name}"
-            );
-            assert_eq!(
-                prop_keys(&gem_tools[i]["parameters"]),
-                mcp_keys,
-                "Gemini drift for {name}"
-            );
-
-            // OpenAI strict invariant: every property must appear in required
-            let strict_req: BTreeSet<String> = openai_tools[i]["function"]["parameters"]
-                ["required"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_str().unwrap().to_string())
-                .collect();
-            assert_eq!(
-                strict_req, mcp_keys,
-                "OpenAI strict required mismatch for {name}"
+            assert_schema_object_parity(
+                name,
+                "$",
+                &mcp_tools[i]["inputSchema"],
+                &openai_tools[i]["function"]["parameters"],
+                &resp_tools[i]["parameters"],
+                &anth_tools[i]["input_schema"],
+                &gem_tools[i]["parameters"],
             );
         }
+
+        // Recursive Tool #15 check on `operations[].*`
+        let expected_edit_keys: BTreeSet<String> =
+            ["file", "operation", "symbol", "new_code", "verify_hash"]
+                .into_iter()
+                .map(String::from)
+                .collect();
+        assert_eq!(mcp_tools[14]["name"], "chronos_apply_plan");
+        assert_eq!(
+            prop_keys(&mcp_tools[14]["inputSchema"]["properties"]["operations"]["items"]),
+            expected_edit_keys
+        );
+        assert_eq!(
+            req_keys(&mcp_tools[14]["inputSchema"]["properties"]["operations"]["items"]),
+            ["file", "operation"].into_iter().map(String::from).collect()
+        );
+        assert_eq!(
+            req_keys(&openai_tools[14]["function"]["parameters"]["properties"]["operations"]["items"]),
+            expected_edit_keys
+        );
+        assert_eq!(
+            mcp_tools[14]["inputSchema"]["properties"]["dry_run"]["default"],
+            json!(true)
+        );
+        assert_eq!(
+            mcp_tools[14]["inputSchema"]["properties"]["quality_gate"]["default"],
+            json!("standard")
+        );
 
         // BUG-04 explicit regression checks
         let search = ToolRegistry::find("chronos_search_graph")
@@ -691,6 +748,10 @@ mod tests {
                 !desc.contains("4D"),
                 "stale 4D reference in description for {name}"
             );
+            assert!(
+                desc.contains("Use when") || desc.contains("Call before") || desc.contains("Call after"),
+                "missing usage hint in description for {name}"
+            );
             let ann = t["annotations"]
                 .as_object()
                 .expect("annotations present on MCP tool");
@@ -705,6 +766,10 @@ mod tests {
             .annotations
             .read_only_hint);
         assert!(ToolRegistry::find("chronos_edit_symbol")
+            .unwrap()
+            .annotations
+            .destructive_hint);
+        assert!(ToolRegistry::find("chronos_apply_plan")
             .unwrap()
             .annotations
             .destructive_hint);

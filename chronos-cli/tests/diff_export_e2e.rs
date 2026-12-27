@@ -187,7 +187,7 @@ fn test_single_pass_diff_emits_json_markdown_sarif_html_and_exit_codes() {
 }
 
 #[test]
-fn test_export_html_dogfood_chronos_workspace_under_2mb_and_adr004_14_tools() {
+fn test_export_html_dogfood_chronos_workspace_under_2mb_and_adr004_15_tools() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("workspace root");
@@ -229,10 +229,15 @@ fn test_export_html_dogfood_chronos_workspace_under_2mb_and_adr004_14_tools() {
         html.len()
     );
 
-    // ADR-004 gate: canonical MCP tool count must stay strictly at 14
+    // ADR-004 gate: canonical MCP tool count must stay strictly at 15 (12 --readonly)
     assert_eq!(
         chronos_core::registry::ToolRegistry::specs(true).len(),
-        14,
-        "ADR-004 violation: canonical MCP tool count drifted from 14"
+        15,
+        "ADR-004 violation: canonical MCP tool count drifted from 15"
+    );
+    assert_eq!(
+        chronos_core::registry::ToolRegistry::specs(false).len(),
+        12,
+        "ADR-004 violation: readonly MCP tool count drifted from 12"
     );
 }

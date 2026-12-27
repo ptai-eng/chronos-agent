@@ -387,8 +387,11 @@ impl<'g> GraphQueryEngine<'g> {
         let mut seen_surfaces = HashSet::new();
         let mut all_diagnostics = Vec::new();
 
+        let mut fresh_cache = HashMap::new();
         for (score, node) in selected.into_iter().take(cap) {
-            if let Some(snippet) = self.build_snippet_for_node(node, opts.include_body) {
+            if let Some(snippet) =
+                self.build_snippet_for_node_cached(node, opts.include_body, &mut fresh_cache)
+            {
                 let surfaces = self.trace_verification_surfaces(&node.id, 5);
                 let diags = self.audit_four_angles(&node.id);
 

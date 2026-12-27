@@ -1,4 +1,4 @@
-//! Canonical parameter specifications for the 14 CHRONOS MCP tools.
+//! Canonical parameter specifications for the 15 CHRONOS MCP tools.
 //!
 //! Extracted from `registry.rs` per ADR-005 (`< 800` LOC cap).
 
@@ -14,6 +14,7 @@ pub(super) const MAX_ANSWER_CHARS_PARAM: ParamSpec = ParamSpec {
     default_val: Some(DefaultVal::Int(DEFAULT_MAX_ANSWER_CHARS as i64)),
     required_in_mcp: false,
     nullable_in_strict: true,
+    item_fields: None,
 };
 
 const HOTSPOT_FILTERS: &[&str] = &["bottlenecks", "hot_paths", "high_complexity", "all"];
@@ -41,6 +42,7 @@ pub(super) const ANALYZE_FILE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -54,6 +56,7 @@ pub(super) const QUERY_HOTSPOTS_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Int(10)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "filter",
@@ -63,6 +66,7 @@ pub(super) const QUERY_HOTSPOTS_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Str("all")),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -78,6 +82,7 @@ pub(super) const BLAST_RADIUS_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "file_path",
@@ -87,6 +92,7 @@ pub(super) const BLAST_RADIUS_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "contract_breaking",
@@ -96,6 +102,7 @@ pub(super) const BLAST_RADIUS_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "detail",
@@ -107,6 +114,7 @@ pub(super) const BLAST_RADIUS_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Str("summary")),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -120,6 +128,7 @@ pub(super) const MUTATION_GATE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "test_command",
@@ -129,6 +138,7 @@ pub(super) const MUTATION_GATE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Str("npx jest --passWithNoTests")),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "strict",
@@ -138,6 +148,7 @@ pub(super) const MUTATION_GATE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -151,6 +162,7 @@ pub(super) const CONTRACT_STATUS_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -164,6 +176,7 @@ pub(super) const QUERY_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "max_rows",
@@ -173,6 +186,7 @@ pub(super) const QUERY_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Int(200)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -188,6 +202,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "name_pattern",
@@ -197,6 +212,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "file_pattern",
@@ -206,6 +222,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "kind",
@@ -215,6 +232,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "min_degree",
@@ -224,6 +242,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "min_loop_depth",
@@ -233,6 +252,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "limit",
@@ -242,6 +262,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Int(50)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "offset",
@@ -251,6 +272,7 @@ pub(super) const SEARCH_GRAPH_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Int(0)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -264,6 +286,7 @@ pub(super) const GET_SNIPPET_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "file_path",
@@ -273,6 +296,7 @@ pub(super) const GET_SNIPPET_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -286,6 +310,7 @@ pub(super) const GET_ARCHITECTURE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "auto_index",
@@ -295,6 +320,7 @@ pub(super) const GET_ARCHITECTURE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(true)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -310,6 +336,7 @@ pub(super) const HYDRATE_TELEMETRY_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "profile_content",
@@ -319,6 +346,7 @@ pub(super) const HYDRATE_TELEMETRY_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -332,6 +360,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Str("codex")),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "project_name",
@@ -341,6 +370,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "write_to_disk",
@@ -350,6 +380,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "scaffold_configs",
@@ -359,6 +390,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "with_hooks",
@@ -368,6 +400,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "output_path",
@@ -377,6 +410,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "auto_index",
@@ -386,6 +420,7 @@ pub(super) const GENERATE_AGENTS_MD_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(true)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -399,6 +434,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "queries",
@@ -408,6 +444,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "file_filter",
@@ -417,6 +454,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "max_symbols",
@@ -426,6 +464,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Int(3)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "include_body",
@@ -435,6 +474,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(true)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "depth",
@@ -444,6 +484,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Int(1)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "include_blast_radius",
@@ -453,6 +494,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "script",
@@ -462,6 +504,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "auto_index",
@@ -471,6 +514,7 @@ pub(super) const EXPLORE_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(true)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -484,6 +528,7 @@ pub(super) const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "file",
@@ -493,6 +538,7 @@ pub(super) const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "operation",
@@ -502,6 +548,7 @@ pub(super) const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Str("replace_body")),
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "new_code",
@@ -511,6 +558,7 @@ pub(super) const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "dry_run",
@@ -520,6 +568,7 @@ pub(super) const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "force",
@@ -529,6 +578,7 @@ pub(super) const EDIT_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
@@ -542,6 +592,7 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "action",
@@ -551,6 +602,7 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Str("preview_usages")),
         required_in_mcp: true,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "new_name",
@@ -560,6 +612,7 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "file",
@@ -569,6 +622,7 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: None,
         required_in_mcp: false,
         nullable_in_strict: true,
+        item_fields: None,
     },
     ParamSpec {
         name: "dry_run",
@@ -578,6 +632,7 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "force",
@@ -587,6 +642,7 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
     },
     ParamSpec {
         name: "use_lsp",
@@ -596,6 +652,116 @@ pub(super) const REFACTOR_SYMBOL_PARAMS: &[ParamSpec] = &[
         default_val: Some(DefaultVal::Bool(false)),
         required_in_mcp: false,
         nullable_in_strict: false,
+        item_fields: None,
+    },
+    MAX_ANSWER_CHARS_PARAM,
+];
+
+const PLAN_OPERATIONS: &[&str] = &[
+    "replace_body",
+    "insert_before",
+    "insert_after",
+    "delete_symbol",
+    "create_file",
+];
+const QUALITY_GATE_MODES: &[&str] = &["standard", "strict", "advisory"];
+
+pub(super) const APPLY_PLAN_EDIT_FIELDS: &[ParamSpec] = &[
+    ParamSpec {
+        name: "file",
+        json_type: "string",
+        description: Some("Workspace-relative or absolute path for the target file"),
+        required_in_mcp: true,
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "operation",
+        json_type: "string",
+        description: Some(
+            "Edit operation: replace_body | insert_before | insert_after | delete_symbol | create_file",
+        ),
+        enum_values: Some(PLAN_OPERATIONS),
+        required_in_mcp: true,
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "symbol",
+        json_type: "string",
+        description: Some("Target symbol name or 'Class/method' path (omit for create_file)"),
+        nullable_in_strict: true,
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "new_code",
+        json_type: "string",
+        description: Some("Replacement, inserted, or new file content (omit for delete_symbol)"),
+        nullable_in_strict: true,
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "verify_hash",
+        json_type: "string",
+        description: Some(
+            "Optional optimistic concurrency hash (sym:xxh64:<16-hex>, file:xxh64:<16-hex>, or bare 16-hex)",
+        ),
+        nullable_in_strict: true,
+        ..ParamSpec::SCALAR
+    },
+];
+
+pub(super) const APPLY_PLAN_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        name: "operations",
+        json_type: "array",
+        description: Some(
+            "Ordered list of symbolic edit operations (max 64 ops, 32 files, 256 KiB/op, 1 MiB total)",
+        ),
+        required_in_mcp: true,
+        item_fields: Some(APPLY_PLAN_EDIT_FIELDS),
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "plan_id",
+        json_type: "string",
+        description: Some("Optional caller-supplied identifier echoed in the response envelope"),
+        nullable_in_strict: true,
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "dry_run",
+        json_type: "boolean",
+        description: Some(
+            "Preview diffs and quality delta without writing disk (default: true; set false to commit)",
+        ),
+        default_val: Some(DefaultVal::Bool(true)),
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "quality_gate",
+        json_type: "string",
+        description: Some(
+            "Post-edit quality delta mode: standard | strict | advisory (default: standard)",
+        ),
+        enum_values: Some(QUALITY_GATE_MODES),
+        default_val: Some(DefaultVal::Str("standard")),
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "force",
+        json_type: "boolean",
+        description: Some(
+            "Override bypassable contract/complexity/orphan blocks; syntax errors remain unbypassable (default: false)",
+        ),
+        default_val: Some(DefaultVal::Bool(false)),
+        ..ParamSpec::SCALAR
+    },
+    ParamSpec {
+        name: "detail",
+        json_type: "string",
+        description: Some("Output verbosity: 'summary' (default) or 'complete'"),
+        enum_values: Some(DETAIL_MODES),
+        default_val: Some(DefaultVal::Str("summary")),
+        ..ParamSpec::SCALAR
     },
     MAX_ANSWER_CHARS_PARAM,
 ];
