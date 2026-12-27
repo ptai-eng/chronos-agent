@@ -2,6 +2,40 @@
 
 All notable changes to **CHRONOS-AGENT** are documented in this file.
 
+## [2.0.0] - 2026-12-27
+
+### BREAKING CHANGES
+- **SQLite WAL/FTS5 Graph Engine Replaces KuzuDB & OpenCypher (`chronos-core/src/graph/store/`):** Removed `kuzu`, CMake, and C++ compilation entirely. Persistent workspace graphs now live in single-file `.chronos/graph.db` (**SQLite WAL + external-content FTS5**, `PRAGMA user_version = 3`). `chronos_query_graph`, `chronos query`, and Rhai `sql(q)` accept read-only SQL (`SELECT` / `WITH`) over normalized tables (`nodes`, `edges`, `file_hashes`, `co_changes`, `schema_meta`, `fts_nodes`). The deprecated Rhai `cypher(q)` stub and legacy OpenCypher `MATCH` queries fail fast with actionable SQL migration examples; legacy `.chronos/graph.kuzu` directories are detected safely without following symlinks or NTFS junctions.
+- **Workspace-Relative POSIX `NodeId` & `nodes.file`:** Normalized all persisted and in-memory symbol IDs and file paths to workspace-relative POSIX slashes across Windows, Linux, and macOS (eliminating Windows verbatim `\\?\` prefix and host-path drift). Existing v1 graph stores are replaced cleanly on next `chronos index`.
+- **Lean Default Feature Profile (`default = ["scip"]`):** Moved Chrome DevTools Protocol live V8 profiling behind opt-in `--features cdp` (joining Linux `--features ebpf`), removing `reqwest`, `tokio-tungstenite`, `futures-util`, and `kuzu` from default builds.
+- **Floating GitHub Action Major Tag (`ptai-eng/chronos-action@v2`):** Bumped the bundled Node 24 GitHub Action release mirror to major tag `@v2` with default pinned binary release `v2.0.0`.
+
+### Added
+- **5-Stage Streaming Parallel Workspace Indexer (`chronos-core/src/indexer/`, `chronos index`):** Built a bounded streaming pipeline using `ignore` (respecting `.gitignore`/`.chronosignore` with `follow_links(false)`), `rayon` parallel parsing, `Arc<str>` interned paths, `NodeKind::File` nodes, `mtime`/size + `xxHash64` incremental deltas, `cochange_head_sha` Git skip caching, and raised capacity defaults (`DEFAULT_MAX_FILES = 100_000`, `DEFAULT_MAX_FILE_BYTES = 2 MiB`).
+- **Hardened Repeatable SCIP Ingest Engine (`chronos-core/src/scip/`, `chronos index --scip <FILE>...`):** Overlays one or more compiler-generated `.scip` indexes (`rust-analyzer`, `scip-typescript`, `scip-python`) onto the 5D graph with `EdgeProvenance::Scip`, homonym false-edge pruning, file staleness protection, optional `--project-root-prefix`, bounded protobuf decoding (`<= 256 MiB`, nesting depth `<= 32`, symbol length `<= 4,096` bytes), regular-file & workspace-containment/NTFS-ADS validation, and explicit `residual_unknowns` accounting.
+- **Polyglot AST & Evaluation Upgrades (`chronos-core/src/ast/`, `chronos-eval` v2):** Added dedicated `tsx_parser` for `.tsx`/`.jsx`, CommonJS `require()`/`module.exports` edge resolution, FastAPI callable route identity, `package.json`/`pyproject.toml` package-boundary awareness, and polyglot `chronos-eval` v2 supporting `rust-analyzer`, `scip-typescript`, and `scip-python` ground-truth scoring.
+- **On-Demand `:memory:` SQLite Snapshot for `--readonly` & `:ro` Mounts:** `chronos_query_graph` transparently serves bounded read-only SQL queries from an in-memory SQLite snapshot when running under `--readonly` or read-only container mounts without a prebuilt `.chronos/graph.db`.
+
+### Performance & Security Highlights (Verified in `benchmarks/v2/results/`)
+- **Build Speed & Footprint (Windows 11 x64, 16 vCPU):**
+  - Clean uncached release build: **`600.95s` -> `165.23s`** (**`3.64x` faster**, `0` CMake/C++ targets).
+  - Release archive (`chronos-windows-x64.zip`): **`18.10 MiB` -> `11.84 MiB`** (**`34.6%` smaller**; `chronos` `33.10 -> 23.18 MiB`, `chronos-mcp` `32.29 -> 21.82 MiB`).
+  - `chronos-core` unique dependency crates: **`202` -> `120`** (`-40.6%`).
+- **Scale & Latency Gate (`astral-sh/ruff` `3,989` files / `955,644` LOC):**
+  - **`5.15s`** cold index (`94.11s` in v1.10.0 on a 300-file cap), **`300.8 MiB`** Peak RSS (`1,516.7 MiB` in v1.10.0), **`451.3 ms`** 1-file incremental re-index, **`26.81 ms`** warm SQL `p95` query latency (`66.92 MiB` DB for `41,925` nodes / `87,418` edges).
+  - Across all 6 pinned corpora (`express`, `ripgrep`, `hono`, `tokio`, `fastapi`, `ruff`), cold indexing runs in **`0.18s`–`5.15s`**, 1-file incremental updates take **`53.3 ms`–`451.3 ms`**, and warm SQL `p95` queries complete in **`1.33 ms`–`26.81 ms`**.
+- **Polyglot SCIP Call-Graph Accuracy (AST+SCIP vs. AST-only; **`0` homonym false positives** across all 5 corpora):**
+  - `CHRONOS-AGENT` (Rust, `rust-analyzer`): **`100.00%`** Precision (`3600/3600`) / **`100.00%`** Internal Recall (`3612/3612`) [AST-only: `99.40%` P / `86.66%` R].
+  - `ripgrep` (Rust, `rust-analyzer`): **`99.69%`** Precision (`10853/10887`) / **`100.00%`** Internal Recall (`11343/11343`) [AST-only: `96.67%` P / `54.84%` R].
+  - `fastapi` (Python, `scip-python`): **`100.00%`** Precision (`813/813`) / **`100.00%`** Internal Recall (`781/781`) [AST-only: `99.86%` P / `92.70%` R].
+  - `express` (JS CommonJS, `scip-typescript`): **`98.77%`** Precision (`1364/1381`) / **`100.00%`** Internal Recall (`1332/1332`) [AST-only: `93.33%` P / `19.97%` R].
+  - `hono` (TypeScript, `scip-typescript`): **`98.55%`** Precision (`9025/9158`) / **`100.00%`** Internal Recall (`8372/8372`) [AST-only: `89.33%` P / `46.79%` R].
+- **7-Layer Read-Only SQLite Sandbox & Junction Hardening:** Enforces lexical single-statement validation, `SQLITE_OPEN_READ_ONLY` + `DbConfig` defensive flags, default-DENY SQLite authorizer, `stmt.readonly()` verification, hard `SQLITE_LIMIT_*` caps, `5,000,000`-op / wall-clock `progress_handler` interrupts, and bounded async row/byte collection (`200` default / `2,000` max MCP rows, `512 KiB` max), alongside symlink & Windows NTFS junction (`FILE_ATTRIBUTE_REPARSE_POINT`) protection in `validate_chronos_dir`.
+
+### CI, Packaging & Release Infrastructure
+- Unpinned CI and Release workflows to `windows-latest` and `macos-latest` (`MACOSX_DEPLOYMENT_TARGET=14.0`), enabled `strip = "symbols"` in `[profile.release]`, added a CI clean-release-build timing gate (`>= 3x` vs `600.95s` v1.10.0 baseline), upgraded `sync-chronos-action` to mirror dynamic `v<MAJOR>` tags (`@v2`), and extended `scripts/check_version_sync.py` across all 9 release manifests/bundles.
+- Direct publishing to **npm** (`@ptai-eng/chronos-mcp`) and **VS Code Marketplace** (`ptai-eng.chronos-agent`) remains paused at `v1.8.2`; prebuilt archives, `SHA256SUMS.txt`, OCI images (`ghcr.io`), and `ptai-eng/chronos-action@v2` ship via GitHub Releases.
+
 ## [1.10.0] - 2026-12-26
 
 ### PR Wedge: Single-Pass `chronos diff`, SARIF 2.1.0 & Offline HTML

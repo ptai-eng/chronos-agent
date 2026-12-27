@@ -4,9 +4,9 @@
 
 | Version | Supported | Security Audit Status |
 | :--- | :---: | :--- |
-| **`1.10.x`** | ✅ Yes | Active (Workspace Jailing, `--readonly`, 7-Layer SQLite SQL Sandbox, Bounded SCIP Ingest, Rhai `50_000`-op Sandbox & Provenance) |
-| **`1.9.x`** | ✅ Yes | Security fixes backported |
-| `< 1.9.0` | ❌ No | Upgrade to `>= 1.10.0` recommended |
+| **`2.0.x`** | ✅ Yes | Active (Workspace Jailing, `--readonly`, 7-Layer SQLite SQL Sandbox, Bounded SCIP Ingest, Rhai `50_000`-op Sandbox & Provenance) |
+| **`1.10.x`** | ✅ Yes | Security fixes backported |
+| `< 1.10.0` | ❌ No | Upgrade to `>= 2.0.0` recommended |
 
 ---
 

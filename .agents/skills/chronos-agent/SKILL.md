@@ -2,23 +2,25 @@
 name: chronos-agent
 description: >-
   Use this skill whenever analyzing code architecture, checking blast-radius impact before refactoring,
-  finding O(N^2) nested-loop bottlenecks, querying the 5D Knowledge Graph via OpenCypher or BM25,
-  hydrating runtime telemetry profiles, or running Super-Mutant verification gates in CHRONOS-AGENT.
+  finding O(N^2) nested-loop bottlenecks, querying the SQLite WAL/FTS5 5D Knowledge Graph via read-only SQL or BM25,
+  running the streaming parallel indexer or repeatable SCIP ingest, hydrating runtime telemetry profiles,
+  or running Super-Mutant verification gates in CHRONOS-AGENT.
 ---
 
 # CHRONOS-AGENT 5D Code Intelligence Skill (CHRONOS-AGENT)
 
-This skill connects **Google Antigravity (`agy`)**, **Claude Code**, **OpenAI Codex**, and **OpenCode** to the **CHRONOS 5D Living Code Graph** (`chronos-mcp`).
+This skill connects **Google Antigravity (`agy`)**, **Claude Code**, **OpenAI Codex**, and **OpenCode** to the **CHRONOS 5D Living Code Graph** (`chronos-mcp`, backed by SQLite WAL/FTS5 `.chronos/graph.db`, streaming parallel `chronos index`, and repeatable `chronos index --scip` overlays).
 
 ## Primary High-Centrality Hubs in `CHRONOS-AGENT`
 
-- **Top PageRank Hubs:** `new` (`0.0090`), `invalidate_caches` (`0.0074`), `open_in_memory` (`0.0068`), `language_for_path` (`0.0056`), `strip_windows_verbatim` (`0.0054`)
+- **Top PageRank Hubs:** `normalize_graph_path` (`0.0082`), `to_clean_posix` (`0.0073`), `new` (`0.0068`), `open_in_memory` (`0.0053`), `invalidate_caches` (`0.0053`)
 
 ## Mandatory 4-Step Verification Workflow (14 MCP Tools)
 
 1. **1-Call Subagent Discovery (`chronos_explore` — Zero Context Bloat):**
    - Call `chronos_explore` (`query`, `file_filter`, `max_symbols`) to get top BM25 symbols, verbatim source code (`start_line..=end_line`), caller/callee topology, user-facing `verification_surfaces`, and `four_angle_diagnostics` (`Reuse`, `Efficiency`, `Simplification`, `Altitude`) in a single `<15ms` call.
-   - Or call `chronos_get_architecture`, `chronos_search_graph`, `chronos_get_snippet`, and `chronos_query_graph` (OpenCypher over `CALLS`, `CONTAINS`, `TESTS`, `IMPORTS`, `CO_CHANGES_WITH`).
+   - Or call `chronos_get_architecture`, `chronos_search_graph`, `chronos_get_snippet`, and `chronos_query_graph` (7-layer sandboxed read-only SQLite SQL with `WITH RECURSIVE` and FTS5 `bm25()` over `nodes`, `edges`, `fts_nodes`, `co_changes`, `file_hashes`, `schema_meta`, or via CLI `chronos query`).
+   - Run `chronos index` (or `chronos index --scip <index.scip>` for compiler-exact SCIP edges) to refresh `.chronos/graph.db`.
 
 2. **Pre-Edit 5D Blast-Radius & Structured Findings Gate:**
    - Before modifying any public function, struct, or HTTP route, call `chronos_blast_radius` (`symbol_name`, `contract_breaking: true/false`, `detail: "summary"`).

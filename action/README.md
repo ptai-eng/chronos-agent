@@ -7,7 +7,7 @@ Automated 5D pull-request blast-radius analysis powered by **CHRONOS-AGENT**: tr
 ```yaml
 - uses: actions/checkout@v5
   with: { fetch-depth: 200 }
-- uses: ptai-eng/chronos-action@v1
+- uses: ptai-eng/chronos-action@v2
   with:
     fail-on: critical # none | medium | high | critical (default: none)
 ```
@@ -31,7 +31,7 @@ permissions:
 
 | Input | Default | Description |
 | :--- | :--- | :--- |
-| `version` | `v1.10.0` | Pinned CHRONOS-AGENT GitHub Release tag (`^vX.Y.Z`) |
+| `version` | `v2.0.0` | Pinned CHRONOS-AGENT GitHub Release tag (`^vX.Y.Z`) |
 | `fail-on` | `none` | Gate threshold: `none` (advisory), `medium`, `high`, or `critical` |
 | `min-cochange` | `60` | Minimum Git co-change coupling percentage (`0`–`100`) |
 | `upload-sarif` | `true` | Upload OASIS SARIF 2.1.0 to GitHub Code Scanning |

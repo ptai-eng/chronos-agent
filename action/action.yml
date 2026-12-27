@@ -8,9 +8,9 @@ branding:
 
 inputs:
   version:
-    description: 'Pinned CHRONOS-AGENT release tag (e.g. v1.10.0)'
+    description: 'Pinned CHRONOS-AGENT release tag (e.g. v2.0.0)'
     required: false
-    default: 'v1.10.0'
+    default: 'v2.0.0'
   fail-on:
     description: 'Gate threshold to fail the check: none | medium | high | critical (default: none advisory)'
     required: false

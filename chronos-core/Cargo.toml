@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Core engine: 4D AST Graph + Telemetry + Mutation Arena + Contract Broker + Blast-Radius"
+description = "Core engine: 5D AST Graph (SQLite WAL/FTS5 + SCIP) + Telemetry + Mutation Arena + Contract Broker + Blast-Radius"
 
 [lib]
 name = "chronos_core"
