@@ -219,10 +219,14 @@ fn parse_cargo_package_name(cargo_toml: &Path) -> Option<String> {
 fn which_binary(name: &str) -> bool {
     let Some(path_var) = std::env::var_os("PATH") else { return false; };
     std::env::split_paths(&path_var).any(|dir| {
-        if dir.join(name).is_file() { return true; }
         #[cfg(windows)]
-        { if dir.join(format!("{name}.exe")).is_file() { return true; } }
-        false
+        {
+            dir.join(name).is_file() || dir.join(format!("{name}.exe")).is_file()
+        }
+        #[cfg(not(windows))]
+        {
+            dir.join(name).is_file()
+        }
     })
 }
 
