@@ -13,9 +13,9 @@ name = "chronos-eval"
 path = "src/main.rs"
 
 [dependencies]
-chronos-core = { path = "../chronos-core" }
-scip = "0.10.0"
-protobuf = "=3.7.2"
+chronos-core = { path = "../chronos-core", features = ["scip"] }
+scip = { workspace = true }
+protobuf = { workspace = true }
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

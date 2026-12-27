@@ -58,11 +58,21 @@ pub struct EvalMetrics {
     pub homonym_false_edge_share: f64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EdgeProvenanceBreakdown {
+    pub ast: usize,
+    pub scip: usize,
+    pub lsp: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvalReport {
     pub schema_version: String,
     pub workspace: String,
     pub scip_index: String,
+    pub mode: String,
+    pub dialect: String,
+    pub edge_provenance: EdgeProvenanceBreakdown,
     pub metrics: EvalMetrics,
     pub top_20_false_edge_callees: Vec<FalseCalleeStat>,
     pub coverage: EvalCoverage,
@@ -210,9 +220,13 @@ pub fn evaluate(
     .to_string();
 
     let mut residual_unknowns = vec![
-        "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, trait-object dynamic dispatch (dyn Trait), closures/function pointers, and build-script generated code.".to_string(),
-        "ChronosGraph::add_edge deduplicates Calls edges per (caller, callee) pair keeping only the first call_site_line; subsequent calls to the same callee inside one function are not stored as separate graph edges.".to_string(),
+        "SCIP static oracle omits or partially maps calls expanded inside declarative/procedural macros, dynamic dispatch (dyn Trait / prototype / duck typing), closures/function pointers, and build-script generated code.".to_string(),
+        "ChronosGraph::add_edge records all distinct 1-based call_site_lines per (caller, callee) pair; multiple calls to the same callee on the exact same source line are deduplicated per line.".to_string(),
     ];
+    residual_unknowns.extend(oracle.residual_unknowns.iter().cloned());
+    if let Some(ref ingest) = chronos.scip_ingest {
+        residual_unknowns.extend(ingest.residual_unknowns.iter().cloned());
+    }
     if unverifiable_chronos_edges > 0 {
         residual_unknowns.push(format!(
             "{unverifiable_chronos_edges} in-scope CHRONOS edges fell on lines with 0 SCIP internal function-call occurrences and were excluded from the precision denominator as unverifiable."
@@ -235,10 +249,24 @@ pub fn evaluate(
         ));
     }
 
+    let mode = if chronos.scip_ingest.is_some() {
+        "ast+scip"
+    } else {
+        "ast-only"
+    }
+    .to_string();
+
     EvalReport {
-        schema_version: "1.0".to_string(),
+        schema_version: "2.0".to_string(),
         workspace: workspace_label.to_string(),
         scip_index: scip_label.to_string(),
+        mode,
+        dialect: oracle.dialect.as_str().to_string(),
+        edge_provenance: EdgeProvenanceBreakdown {
+            ast: chronos.ast_call_edges,
+            scip: chronos.scip_call_edges,
+            lsp: chronos.lsp_call_edges,
+        },
         metrics: EvalMetrics {
             precision,
             internal_recall,
@@ -342,9 +370,12 @@ mod tests {
             ],
             internal_fn_defs: 5,
             oracle_files: oracle_files.clone(),
+            dialect: chronos_core::scip::ScipDialect::RustAnalyzer,
+            rejected_paths: 0,
             skipped_import_or_non_call_refs: 0,
             skipped_external_refs: 0,
             unreadable_source_files: 0,
+            residual_unknowns: Vec::new(),
         };
 
         // CHRONOS predictions:
@@ -368,6 +399,10 @@ mod tests {
             total_edges: 5,
             resolved_call_sites: 5,
             unresolved_call_sites: 2,
+            ast_call_edges: 5,
+            scip_call_edges: 0,
+            lsp_call_edges: 0,
+            scip_ingest: None,
         };
 
         let report = evaluate("demo", "index.scip", &oracle, &chronos);

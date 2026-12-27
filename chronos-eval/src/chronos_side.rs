@@ -1,12 +1,13 @@
 use crate::paths::{normalize_rel_path, short_symbol_name};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chronos_core::graph::schema::{EdgeKind, NodeKind};
+use chronos_core::scip::ingest::{ingest_scip_files, ScipIngestOptions, ScipIngestReport};
 use chronos_core::session::WorkspaceSession;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// A statically resolved CHRONOS `Calls` edge targeting a `Function` node (1-based lines).
+/// A statically resolved CHRONOS `Calls` edge targeting a callable node (1-based lines).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChronosCall {
     pub file: String,
@@ -28,12 +29,42 @@ pub struct ChronosSideReport {
     pub total_edges: usize,
     pub resolved_call_sites: usize,
     pub unresolved_call_sites: usize,
+    pub ast_call_edges: usize,
+    pub scip_call_edges: usize,
+    pub lsp_call_edges: usize,
+    pub scip_ingest: Option<ScipIngestReport>,
 }
 
-/// Index `workspace_root` in pure in-memory mode and collect `Calls` edges to `Function` nodes.
+/// Index `workspace_root` in pure in-memory AST-only mode and collect `Calls` edges
+/// targeting callable nodes (`Function`, `ApiRoute`, `TestCase`).
 pub fn extract_chronos_calls(workspace_root: &Path, max_files: usize) -> Result<ChronosSideReport> {
+    extract_chronos_calls_with_scip(workspace_root, max_files, &[], None)
+}
+
+/// Index `workspace_root` in pure in-memory mode and optionally overlay one or more `.scip`
+/// files before collecting `Calls` edges (`AST-only` when `scip_files` is empty, `AST+SCIP` otherwise).
+pub fn extract_chronos_calls_with_scip(
+    workspace_root: &Path,
+    max_files: usize,
+    scip_files: &[PathBuf],
+    project_root_prefix: Option<&str>,
+) -> Result<ChronosSideReport> {
     let mut session = WorkspaceSession::open_in_memory(workspace_root.to_path_buf(), true);
     let _stats = session.ensure_indexed(None, max_files)?;
+
+    let scip_ingest = if !scip_files.is_empty() {
+        let root = session.workspace_root.clone();
+        let opts = ScipIngestOptions {
+            project_root_prefix: project_root_prefix.map(str::to_string),
+            ..Default::default()
+        };
+        let report = ingest_scip_files(&mut session.graph, None, &root, scip_files, &opts)
+            .context("Failed to ingest SCIP overlay into CHRONOS graph")?;
+        Some(report)
+    } else {
+        None
+    };
+
     let graph = session.graph();
     let root = &session.workspace_root;
 
@@ -60,7 +91,10 @@ pub fn extract_chronos_calls(workspace_root: &Path, max_files: usize) -> Result<
         let Some(dst) = graph.get_node(&dst_id) else {
             continue;
         };
-        if dst.kind != NodeKind::Function {
+        if !matches!(
+            dst.kind,
+            NodeKind::Function | NodeKind::ApiRoute | NodeKind::TestCase
+        ) {
             continue;
         }
 
@@ -84,6 +118,8 @@ pub fn extract_chronos_calls(workspace_root: &Path, max_files: usize) -> Result<
         }
     }
 
+    let (ast_call_edges, scip_call_edges, lsp_call_edges) = graph.edge_provenance_counts();
+
     Ok(ChronosSideReport {
         calls,
         chronos_files,
@@ -91,5 +127,9 @@ pub fn extract_chronos_calls(workspace_root: &Path, max_files: usize) -> Result<
         total_edges: graph.edge_count(),
         resolved_call_sites: graph.resolved_call_sites,
         unresolved_call_sites: graph.unresolved_call_sites,
+        ast_call_edges,
+        scip_call_edges,
+        lsp_call_edges,
+        scip_ingest,
     })
 }

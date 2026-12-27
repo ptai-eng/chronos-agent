@@ -33,6 +33,8 @@ pub mod indexer;
 pub mod lsp;
 pub mod mutation;
 pub mod registry;
+#[cfg(feature = "scip")]
+pub mod scip;
 pub mod script;
 pub mod session;
 pub mod telemetry;

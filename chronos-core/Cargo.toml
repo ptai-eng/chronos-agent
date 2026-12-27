@@ -11,7 +11,8 @@ name = "chronos_core"
 path = "src/lib.rs"
 
 [features]
-default = []
+default = ["scip"]
+scip = ["dep:scip", "dep:protobuf"]
 cdp = ["dep:reqwest", "dep:tokio-tungstenite", "dep:futures-util"]
 ebpf = ["dep:aya"]
 
@@ -44,6 +45,8 @@ ignore = { workspace = true }
 tempfile = { workspace = true }
 async-trait = "0.1"
 rhai = { workspace = true }
+scip = { workspace = true, optional = true }
+protobuf = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true }

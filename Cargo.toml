@@ -77,6 +77,10 @@ ignore = "0.4"
 # Embedded sandboxed scripting engine (v1.8 5D Script Engine)
 rhai = { version = "1", features = ["serde"] }
 
+# SCIP index decoding (pure Rust, optional behind `scip` feature, default ON)
+scip = "0.10.0"
+protobuf = "=3.7.2"
+
 [profile.release]
 opt-level = 3
 lto = true

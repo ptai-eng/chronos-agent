@@ -34,12 +34,13 @@ name = "chronos_mcp"
 path = "src/lib.rs"
 
 [features]
-default = []
+default = ["scip"]
+scip = ["chronos-core/scip"]
 cdp = ["chronos-core/cdp"]
 ebpf = ["chronos-core/ebpf"]
 
 [dependencies]
-chronos-core = { path = "../chronos-core" }
+chronos-core = { path = "../chronos-core", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
