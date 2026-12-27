@@ -7,6 +7,7 @@
 pub mod migration;
 pub mod schema_ddl;
 pub mod sqlite;
+mod sqlite_codec;
 pub mod sqlite_query;
 
 pub use migration::{
@@ -251,6 +252,47 @@ pub struct FtsHit {
     pub kind: String,
     pub file: String,
     pub rank: f64,
+}
+
+/// Compute the 64-bit `xxHash64` hex digest of raw bytes.
+pub fn compute_bytes_xxhash64(bytes: &[u8]) -> String {
+    let digest = xxhash_rust::xxh64::xxh64(bytes, 0);
+    format!("{digest:016x}")
+}
+
+/// Compute the 64-bit `xxHash64` hex digest of a file's raw bytes.
+pub fn compute_file_xxhash64(path: &std::path::Path) -> anyhow::Result<String> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        anyhow::anyhow!("Failed to read file for xxHash64: {}: {e}", path.display())
+    })?;
+    Ok(compute_bytes_xxhash64(&bytes))
+}
+
+/// Build a `FileHashRecord` from an already-computed `xxhash64` digest and on-disk metadata.
+pub fn build_file_hash_record(
+    file_rel: impl Into<String>,
+    abs_path: &std::path::Path,
+    xxhash64: String,
+) -> FileHashRecord {
+    let (byte_len, mtime_ns) = std::fs::metadata(abs_path)
+        .map(|m| {
+            let len = m.len();
+            let ns = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+                .unwrap_or(0);
+            (len, ns)
+        })
+        .unwrap_or((0, 0));
+    FileHashRecord {
+        file: file_rel.into(),
+        xxhash64,
+        byte_len,
+        mtime_ns,
+        indexed_at: chrono::Utc::now().to_rfc3339(),
+    }
 }
 
 /// Storage backend trait for CHRONOS's persistent 5D code graph (ADR-001).

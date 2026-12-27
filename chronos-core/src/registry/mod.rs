@@ -318,9 +318,9 @@ pub const CANONICAL_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "chronos_query_graph",
-        description: "Execute a Read-Only Cypher query against the embedded KuzuDB 5D Code Graph. Use when structured search or explore is insufficient for custom traversals. ChronosNode properties: id, name, qualified_name, kind, file, start_line, end_line, start_byte, end_byte, cognitive_load, cyclomatic, fan_in, fan_out, param_count, sloc, loop_count, loop_depth, transitive_loop_depth, linear_scan_in_loop, alloc_in_loop, is_recursive, is_hydrated, exec_time_p50, exec_time_p99, invocation_count, cpu_percent, is_hot_path, is_bottleneck. Relationship tables: CALLS, CONTAINS, TESTS, IMPORTS, CO_CHANGES_WITH.",
+        description: "Execute a read-only SQLite SQL query against the embedded 5D Code Graph sandbox. Use when structured search or explore is insufficient for custom joins, WITH RECURSIVE call traversals, or FTS5 bm25() queries. Tables: nodes (id, name, qualified_name, kind, file, start_line, end_line, scip_symbol, cognitive_load, cyclomatic, fan_in, fan_out, sloc, loop_depth, transitive_loop_depth, linear_scan_in_loop, alloc_in_loop, is_recursive, exec_time_p99, cpu_percent, is_hot_path, is_bottleneck), edges (from_id, to_id, kind, provenance, call_site_line, call_loop_depth), file_hashes, co_changes, schema_meta, and fts_nodes.",
         readonly: true,
-        annotations: ToolAnnotationsSpec::read_only("Query 5D Graph (Read-Only Cypher)"),
+        annotations: ToolAnnotationsSpec::read_only("Query 5D Graph (Read-Only SQLite SQL)"),
         params: QUERY_GRAPH_PARAMS,
     },
     ToolSpec {

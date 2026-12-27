@@ -159,7 +159,7 @@ pub(super) const QUERY_GRAPH_PARAMS: &[ParamSpec] = &[
     ParamSpec {
         name: "query",
         json_type: "string",
-        description: Some("Read-only Cypher query (e.g. 'MATCH (f:ChronosNode) WHERE f.transitive_loop_depth >= 2 RETURN f.name, f.file, f.transitive_loop_depth')"),
+        description: Some("Read-only SQLite SQL (SELECT or WITH RECURSIVE ... SELECT). Examples: \"SELECT name, file, transitive_loop_depth FROM nodes WHERE transitive_loop_depth >= 2 ORDER BY transitive_loop_depth DESC\" or \"SELECT n.name, bm25(fts_nodes) AS rank FROM fts_nodes JOIN nodes n ON n.seq = fts_nodes.rowid WHERE fts_nodes MATCH 'auth' ORDER BY rank LIMIT 20\""),
         enum_values: None,
         default_val: None,
         required_in_mcp: true,
@@ -168,9 +168,9 @@ pub(super) const QUERY_GRAPH_PARAMS: &[ParamSpec] = &[
     ParamSpec {
         name: "max_rows",
         json_type: "integer",
-        description: Some("Maximum rows to return (default: 500, ceiling: 100000)"),
+        description: Some("Maximum rows to return (default: 200, ceiling: 2000)"),
         enum_values: None,
-        default_val: Some(DefaultVal::Int(500)),
+        default_val: Some(DefaultVal::Int(200)),
         required_in_mcp: false,
         nullable_in_strict: false,
     },

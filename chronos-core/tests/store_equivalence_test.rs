@@ -1,13 +1,11 @@
-//! Gate G1 — Dual-Backend Storage Equivalence & Lossless SQLite Verification.
+//! Gate G1 — SQLite Storage Round-Trip & Lossless Verification.
 //!
-//! Runs BOTH legacy KuzuDB (`GraphRepository`) and SQLite (`SqliteGraphStore`) side-by-side
-//! BEFORE `T5` removes `kuzu`, plus verifies lossless SQLite properties (all 7 `EdgeKind`s,
+//! Verifies lossless SQLite persistence (CRUD/restart, real fixtures, all 7 `EdgeKind`s,
 //! `EdgeProvenance`, `call_site_lines`, incoming-edge preservation on `apply_file_delta`,
 //! `apply_scip_overlay`, non-FK `co_changes`, and FTS5 `'integrity-check'`).
 
 use chronos_core::ast::dispatcher::LanguageDispatcher;
 use chronos_core::graph::git_coupling::CoChangePair;
-use chronos_core::graph::persistent::GraphRepository;
 use chronos_core::graph::schema::{
     ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, EdgeProvenance, NodeId, NodeKind,
     SourceLocation, StaticHeuristics, TelemetrySnapshot,
@@ -83,9 +81,8 @@ fn make_tricky_node() -> ChronosNode {
 }
 
 #[test]
-fn equivalence_kuzu_vs_sqlite_core_crud_and_restart() {
+fn sqlite_core_crud_restart_and_sql_query_round_trip() {
     let dir = tempfile::tempdir().unwrap();
-    let kuzu_path = dir.path().join("graph.kuzu");
     let sqlite_root = dir.path().join("ws_sqlite");
     std::fs::create_dir_all(&sqlite_root).unwrap();
 
@@ -125,11 +122,8 @@ fn equivalence_kuzu_vs_sqlite_core_crud_and_restart() {
     source.external_calls = 5;
     source.unresolved_call_sites = 1;
 
-    // Persist to both Kuzu and SQLite
+    // Persist to SQLite and verify FTS5 integrity
     {
-        let kuzu = GraphRepository::open(&kuzu_path).unwrap();
-        kuzu.sync_from_graph(&source).unwrap();
-
         let (sqlite, _) = SqliteGraphStore::open(&sqlite_root, false).unwrap();
         assert_eq!(sqlite.schema_version().unwrap(), GRAPH_SCHEMA_VERSION);
         let batch = GraphPersistBatch {
@@ -143,57 +137,44 @@ fn equivalence_kuzu_vs_sqlite_core_crud_and_restart() {
         sqlite.run_fts_integrity_check().unwrap();
     }
 
-    // Reload from both after restart and compare structural parity
-    let mut kuzu_loaded = ChronosGraph::new();
-    GraphRepository::open(&kuzu_path)
-        .unwrap()
-        .load_into_graph(&mut kuzu_loaded)
-        .unwrap();
-
+    // Reload after restart and verify exact structural parity
     let (sqlite, _) = SqliteGraphStore::open(&sqlite_root, false).unwrap();
     let mut sqlite_loaded = ChronosGraph::new();
     let report = sqlite.load_into_graph(&mut sqlite_loaded).unwrap();
 
     assert_eq!(report.nodes_loaded, 4);
-    assert_eq!(kuzu_loaded.node_count(), sqlite_loaded.node_count());
-    assert_eq!(kuzu_loaded.edge_count(), sqlite_loaded.edge_count());
+    assert_eq!(sqlite_loaded.node_count(), source.node_count());
+    assert_eq!(sqlite_loaded.edge_count(), source.edge_count());
 
-    let kuzu_ids: BTreeSet<String> = kuzu_loaded.all_nodes().iter().map(|n| n.id.0.clone()).collect();
+    let orig_ids: BTreeSet<String> = source.all_nodes().iter().map(|n| n.id.0.clone()).collect();
     let sqlite_ids: BTreeSet<String> = sqlite_loaded
         .all_nodes()
         .iter()
         .map(|n| n.id.0.clone())
         .collect();
-    assert_eq!(kuzu_ids, sqlite_ids);
+    assert_eq!(orig_ids, sqlite_ids);
+    assert_eq!(sqlite_loaded.callers_of(&b_id).len(), 1);
+    assert_eq!(sqlite_loaded.tests_for(&a_id).len(), 1);
 
-    assert_eq!(
-        kuzu_loaded.callers_of(&b_id).len(),
-        sqlite_loaded.callers_of(&b_id).len()
-    );
-    assert_eq!(
-        kuzu_loaded.tests_for(&a_id).len(),
-        sqlite_loaded.tests_for(&a_id).len()
-    );
-
-    // SQL query vs Kuzu Cypher complexity parity
-    let kuzu_q = GraphRepository::open(&kuzu_path)
-        .unwrap()
-        .execute_readonly_cypher(
-            "MATCH (f:ChronosNode) WHERE f.name = 'handleOrder' RETURN f.name, f.transitive_loop_depth, f.linear_scan_in_loop",
-            10,
-        )
-        .unwrap();
+    // Read-only SQL complexity query verification
     let sqlite_q = sqlite
         .query_readonly(&QueryRequest::cli(
             "SELECT name, transitive_loop_depth, linear_scan_in_loop FROM nodes WHERE name = 'handleOrder'",
             Some(10),
         ))
         .unwrap();
-    assert_eq!(kuzu_q.rows, sqlite_q.rows);
+    assert_eq!(
+        sqlite_q.rows,
+        vec![vec![
+            serde_json::json!("handleOrder"),
+            serde_json::json!(3),
+            serde_json::json!(1),
+        ]]
+    );
 }
 
 #[test]
-fn equivalence_kuzu_vs_sqlite_real_ts_express_fixture() {
+fn sqlite_real_ts_express_fixture_round_trip() {
     let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -214,12 +195,8 @@ fn equivalence_kuzu_vs_sqlite_real_ts_express_fixture() {
     assert!(graph.node_count() >= 5);
 
     let dir = tempfile::tempdir().unwrap();
-    let kuzu_path = dir.path().join("fixture.kuzu");
     let sqlite_ws = dir.path().join("fixture_sqlite");
     std::fs::create_dir_all(&sqlite_ws).unwrap();
-
-    let kuzu = GraphRepository::open(&kuzu_path).unwrap();
-    kuzu.sync_from_graph(&graph).unwrap();
 
     let (sqlite, _) = SqliteGraphStore::open(&sqlite_ws, false).unwrap();
     sqlite
@@ -233,20 +210,14 @@ fn equivalence_kuzu_vs_sqlite_real_ts_express_fixture() {
         .unwrap();
     sqlite.run_fts_integrity_check().unwrap();
 
-    let mut from_kuzu = ChronosGraph::with_workspace_root(fixture_root.clone());
-    kuzu.load_into_graph(&mut from_kuzu).unwrap();
-
     let mut from_sqlite = ChronosGraph::with_workspace_root(fixture_root);
     sqlite.load_into_graph(&mut from_sqlite).unwrap();
 
-    assert_eq!(from_kuzu.node_count(), from_sqlite.node_count());
     assert_eq!(from_sqlite.node_count(), graph.node_count());
     assert_eq!(from_sqlite.edge_count(), graph.edge_count());
 
     let orig_ids: BTreeSet<String> = graph.all_nodes().iter().map(|n| n.id.0.clone()).collect();
-    let kuzu_ids: BTreeSet<String> = from_kuzu.all_nodes().iter().map(|n| n.id.0.clone()).collect();
     let sqlite_ids: BTreeSet<String> = from_sqlite.all_nodes().iter().map(|n| n.id.0.clone()).collect();
-    assert_eq!(orig_ids, kuzu_ids);
     assert_eq!(orig_ids, sqlite_ids);
 }
 

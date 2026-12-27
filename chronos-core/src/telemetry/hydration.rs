@@ -4,6 +4,7 @@
 //! Maps function names from profiler output to graph nodes.
 
 use crate::graph::schema::{ChronosGraph, NodeId, NodeKind, TelemetrySnapshot};
+use crate::graph::store::TelemetryUpsertRow;
 use crate::telemetry::adapter::TelemetrySession;
 use chrono::Utc;
 use tracing::{debug, info};
@@ -90,6 +91,37 @@ pub fn hydrate_graph(graph: &mut ChronosGraph, session: &TelemetrySession) -> Hy
     );
 
     report
+}
+
+/// Extract batch-persistence rows for every hydrated node in `graph` alongside
+/// the ISO-8601 `last_hydrated` timestamp for `GraphStore::upsert_telemetry_batch`.
+pub fn collect_telemetry_upsert_rows(graph: &ChronosGraph) -> (Vec<TelemetryUpsertRow>, String) {
+    let last_hydrated = graph
+        .last_hydrated
+        .unwrap_or_else(Utc::now)
+        .to_rfc3339();
+    let mut rows: Vec<TelemetryUpsertRow> = graph
+        .all_nodes()
+        .into_iter()
+        .filter_map(|node| {
+            let t = node.telemetry.as_ref()?;
+            Some(TelemetryUpsertRow {
+                node_id: node.id.0.clone(),
+                captured_at: t.captured_at.to_rfc3339(),
+                exec_time_p50: t.exec_time_ms_p50,
+                exec_time_p95: t.exec_time_ms_p95,
+                exec_time_p99: t.exec_time_ms_p99,
+                alloc_delta_kb: t.alloc_delta_kb,
+                invocation_count: t.invocation_count,
+                cpu_percent: t.cpu_percent_self,
+                is_hot_path: t.is_hot_path,
+                is_bottleneck: t.is_bottleneck,
+                bottleneck_reason: t.bottleneck_reason.clone(),
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+    (rows, last_hydrated)
 }
 
 /// Report on the hydration operation
@@ -200,5 +232,11 @@ mod tests {
 
         let report = hydrate_graph(&mut graph, &session);
         assert_eq!(report.bottlenecks_found, 1);
+
+        let (rows, last_hydrated) = collect_telemetry_upsert_rows(&graph);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].node_id, "src/api.ts::Function::slowQuery");
+        assert!(rows[0].is_bottleneck);
+        assert!(!last_hydrated.is_empty());
     }
 }

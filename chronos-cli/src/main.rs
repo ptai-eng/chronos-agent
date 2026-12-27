@@ -134,14 +134,14 @@ enum Commands {
         #[arg(short, long)]
         watch: Option<PathBuf>,
     },
-    /// Execute a Read-Only Cypher query directly against the embedded KuzuDB graph
+    /// Execute a sandboxed Read-Only SQLite SQL query against the embedded 5D Code Graph
     Query {
-        /// Read-Only Cypher query string
-        cypher: String,
+        /// Read-Only SQLite SQL query string (SELECT or WITH RECURSIVE ... SELECT)
+        sql: String,
         /// Optional files or directories to index before querying
         #[arg(short, long)]
         files: Vec<PathBuf>,
-        /// Max rows to return (default: 200)
+        /// Max rows to return (default: 200, ceiling: 5000)
         #[arg(long, default_value_t = 200)]
         max_rows: usize,
     },
@@ -472,8 +472,8 @@ async fn main() -> Result<()> {
         }
         Commands::Mcp { client } => commands::mcp_info::run(client),
         Commands::Status { watch } => commands::status::run(workspace, watch).await,
-        Commands::Query { cypher, files, max_rows } => {
-            commands::workspace_ops::run_query(workspace, cypher, files, max_rows)
+        Commands::Query { sql, files, max_rows } => {
+            commands::workspace_ops::run_query(workspace, sql, files, max_rows)
         }
         Commands::Search { query, pattern, min_loop_depth, files, limit } => {
             commands::workspace_ops::run_search(
@@ -640,6 +640,19 @@ mod tests {
                 min_cochange: 70,
                 ..
             }
+        ));
+
+        let query = Cli::try_parse_from([
+            "chronos",
+            "query",
+            "SELECT name FROM nodes LIMIT 5",
+            "--max-rows",
+            "25",
+        ])
+        .unwrap();
+        assert!(matches!(
+            query.command,
+            Commands::Query { max_rows: 25, .. }
         ));
 
         let export = Cli::try_parse_from([

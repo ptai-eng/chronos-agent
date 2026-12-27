@@ -9,10 +9,7 @@
 
 use crate::protocol::CallToolResult;
 use crate::state::SharedState;
-use chronos_core::telemetry::{
-    hydration::hydrate_graph,
-    profile_loader::{load_profile_from_file, parse_profile_str},
-};
+use chronos_core::telemetry::profile_loader::{load_profile_from_file, parse_profile_str};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -55,13 +52,7 @@ pub async fn handle_hydrate_telemetry(state: SharedState, params: Option<Value>)
     };
 
     let mut st = state.write().await;
-    let report = hydrate_graph(&mut st.session.graph, &session);
-
-    if !st.session.readonly {
-        if let Some(ref db) = st.session.repo {
-            let _ = db.sync_from_graph(&st.session.graph);
-        }
-    }
+    let report = st.session.hydrate_telemetry(&session);
 
     let bottlenecks: Vec<Value> = session
         .bottlenecks()

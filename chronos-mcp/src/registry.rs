@@ -467,4 +467,86 @@ mod tests {
             }
         }
     }
+
+    #[tokio::test]
+    async fn test_query_graph_sql_readonly_fallback_cypher_hint_and_telemetry_upsert() {
+        let ws = TempWorkspace::new("sqlite_cutover");
+        let file = ws.0.join("svc.rs");
+        std::fs::write(
+            &file,
+            "pub fn compute(x: i32) -> i32 { x + 1 }\npub fn entry(n: i32) -> i32 { compute(n) }\n",
+        )
+        .unwrap();
+
+        // 1. --readonly without `.chronos/graph.db` uses on-demand :memory: snapshot with 0 disk writes
+        let state_ro = new_shared_state_with_options(ws.0.clone(), true);
+        let ro_res = McpToolRegistry::dispatch(
+            state_ro.clone(),
+            "chronos_query_graph",
+            Some(json!({
+                "query": "SELECT name FROM nodes WHERE kind = 'Function' ORDER BY name ASC"
+            })),
+        )
+        .await
+        .unwrap();
+        assert_ne!(ro_res.is_error, Some(true), "RO query failed: {}", ro_res.content[0].text);
+        assert!(!ws.0.join(".chronos").exists(), "--readonly must not create .chronos/");
+        let ro_json: Value = serde_json::from_str(&ro_res.content[0].text).unwrap();
+        assert_eq!(ro_json["dialect"], "sql");
+        assert_eq!(ro_json["backend"], "sqlite");
+        assert_eq!(ro_json["in_memory_fallback"], true);
+        assert_eq!(ro_json["rows"], json!([["compute"], ["entry"]]));
+        assert!(ro_json["coverage"].is_object());
+        assert!(ro_json["residual_unknowns"].is_array());
+        assert_eq!(ro_json["_meta"]["provenance"]["untrusted_content"], true);
+        assert_eq!(ro_json["_meta"]["provenance"]["source"], "chronos-sqlite-sql");
+
+        // 2. Legacy Cypher returns actionable SQL migration error
+        let cypher_err = McpToolRegistry::dispatch(
+            state_ro,
+            "chronos_query_graph",
+            Some(json!({ "query": "MATCH (n:ChronosNode) RETURN n.name" })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cypher_err.is_error, Some(true));
+        assert!(cypher_err.content[0].text.contains("SELECT"));
+
+        // 3. Writable mode persists `.chronos/graph.db` and `chronos_hydrate_telemetry` updates SQLite via batch upsert
+        let state_rw = new_shared_state_with_options(ws.0.clone(), false);
+        let rw_q = McpToolRegistry::dispatch(
+            state_rw.clone(),
+            "chronos_query_graph",
+            Some(json!({ "query": "SELECT COUNT(*) FROM nodes WHERE kind = 'Function'" })),
+        )
+        .await
+        .unwrap();
+        assert_ne!(rw_q.is_error, Some(true));
+        let rw_json: Value = serde_json::from_str(&rw_q.content[0].text).unwrap();
+        assert_eq!(rw_json["in_memory_fallback"], false);
+        assert_eq!(rw_json["rows"], json!([[2]]));
+        assert!(ws.0.join(".chronos").join("graph.db").exists());
+
+        let hyd = McpToolRegistry::dispatch(
+            state_rw.clone(),
+            "chronos_hydrate_telemetry",
+            Some(json!({ "profile_content": "entry;compute 80\ncompute 20\n" })),
+        )
+        .await
+        .unwrap();
+        assert_ne!(hyd.is_error, Some(true), "Hydrate failed: {}", hyd.content[0].text);
+
+        let after_hyd = McpToolRegistry::dispatch(
+            state_rw,
+            "chronos_query_graph",
+            Some(json!({
+                "query": "SELECT name, is_hydrated FROM nodes WHERE name = 'compute'"
+            })),
+        )
+        .await
+        .unwrap();
+        assert_ne!(after_hyd.is_error, Some(true));
+        let hyd_json: Value = serde_json::from_str(&after_hyd.content[0].text).unwrap();
+        assert_eq!(hyd_json["rows"], json!([["compute", 1]]));
+    }
 }

@@ -13,14 +13,13 @@ pub mod agents_md;
 pub mod algorithms;
 mod external_calls;
 pub mod git_coupling;
-pub mod persistent;
-mod persistent_helpers;
 pub mod query;
 pub mod resolver;
 mod resolver_index;
 pub mod schema;
 pub mod store;
 
-pub use persistent::GraphRepository;
 pub use schema::{ChronosGraph, EdgeKind, EdgeProvenance, NodeId, NodeKind};
-pub use store::{GraphStore, SqliteGraphStore, StoreError};
+pub use store::{
+    compute_bytes_xxhash64, compute_file_xxhash64, GraphStore, SqliteGraphStore, StoreError,
+};

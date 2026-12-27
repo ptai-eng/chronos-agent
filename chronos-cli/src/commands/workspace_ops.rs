@@ -10,10 +10,11 @@ use chronos_core::{
         agents_md::{scaffold_client_files_with_options, synthesize_target_context, AgentTarget},
         query::{ExploreOptions, GraphQueryEngine, GraphSearchRequest},
         schema::ChronosGraph,
+        store::QueryRequest,
     },
     script::ScriptProfile,
     session::WorkspaceSession,
-    telemetry::{hydration::hydrate_graph, profile_loader::load_profile_from_file},
+    telemetry::profile_loader::load_profile_from_file,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -26,16 +27,14 @@ pub fn build_cli_graph(workspace: &Path, explicit_files: &[PathBuf]) -> Result<C
 
 pub fn run_query(
     workspace: PathBuf,
-    cypher: String,
+    sql: String,
     files: Vec<PathBuf>,
     max_rows: usize,
 ) -> Result<()> {
     let mut session = WorkspaceSession::open(workspace, false)?;
     session.ensure_indexed_files(&files, 300)?;
-    let repo = session
-        .repo()
-        .ok_or_else(|| anyhow::anyhow!("KuzuDB persistent engine is unavailable"))?;
-    let res = repo.execute_readonly_cypher(&cypher, max_rows)?;
+    let req = QueryRequest::cli(sql, Some(max_rows));
+    let res = session.query_readonly_sql(&req)?;
     println!("{}", serde_json::to_string_pretty(&res)?);
     Ok(())
 }
@@ -131,11 +130,7 @@ pub fn run_hydrate(
     let telemetry_session = load_profile_from_file(&profile_abs)?;
     let mut session = WorkspaceSession::open(workspace, false)?;
     session.ensure_indexed_files(&files, 300)?;
-    let report = hydrate_graph(&mut session.graph, &telemetry_session);
-
-    if let Some(ref repo) = session.repo {
-        let _ = repo.sync_from_graph(&session.graph);
-    }
+    let report = session.hydrate_telemetry(&telemetry_session);
 
     if json {
         let out = serde_json::json!({
@@ -487,7 +482,7 @@ pub fn run_repl(workspace: PathBuf, readonly: bool) -> Result<()> {
             break;
         }
         if trimmed == ".help" {
-            println!("ReadOnly fns: explore(q[,n]), search(q), search_kind(k,ld), blast_radius(s), hotspots(n), arch([pref]), snippet(s), cypher(q)");
+            println!("ReadOnly fns: explore(q[,n]), search(q), search_kind(k,ld), blast_radius(s), hotspots(n), arch([pref]), snippet(s), sql(q[,n])");
             if profile == ScriptProfile::FullCli {
                 println!("Mutation fns: edit_symbol(sym, op, code, file[, dry, force]), refactor_symbol(sym, act, new, file[, dry, force])");
             }

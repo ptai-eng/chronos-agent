@@ -12,9 +12,9 @@
 use crate::ast::refactor::{execute_refactor_symbol, RefactorAction, RefactorSymbolRequest};
 use crate::ast::symbol_editor::{execute_edit_symbol, EditOperation, EditSymbolRequest};
 use crate::blast_radius::ImpactAnalyzer;
-use crate::graph::persistent::validate_readonly_cypher;
 use crate::graph::query::{ExploreOptions, GraphQueryEngine, GraphSearchRequest, NodeSummary};
 use crate::graph::schema::NodeKind;
+use crate::graph::store::{validate_readonly_sql, QueryRequest, StoreError};
 use crate::session::WorkspaceSession;
 use anyhow::{anyhow, Result};
 use rhai::packages::{
@@ -358,23 +358,51 @@ fn register_readonly_functions(engine: &mut Engine, shared: Arc<Mutex<WorkspaceS
         },
     );
 
-    // cypher(query)
+    // sql(query) — 7-layer sandboxed read-only SQLite SQL query
     let s10 = Arc::clone(&shared);
     engine.register_fn(
-        "cypher",
+        "sql",
         move |query: &str| -> Result<Dynamic, Box<EvalAltResult>> {
-            validate_readonly_cypher(query)
+            validate_readonly_sql(query)
                 .map_err(|e| Box::new(EvalAltResult::from(e.to_string())))?;
-            let guard = lock_session(&s10)?;
-            let Some(repo) = guard.repo() else {
-                return Err(Box::new(EvalAltResult::from(
-                    "KuzuDB repository unavailable in in-memory mode; use explore/search/blast_radius instead",
-                )));
+            let mut guard = lock_session(&s10)?;
+            let req = QueryRequest::mcp(query, Some(100));
+            let res = guard
+                .query_readonly_sql(&req)
+                .map_err(|e| Box::new(EvalAltResult::from(e.to_string())))?;
+            to_dyn(&res)
+        },
+    );
+
+    // sql(query, max_rows)
+    let s11 = Arc::clone(&shared);
+    engine.register_fn(
+        "sql",
+        move |query: &str, max_rows: i64| -> Result<Dynamic, Box<EvalAltResult>> {
+            validate_readonly_sql(query)
+                .map_err(|e| Box::new(EvalAltResult::from(e.to_string())))?;
+            let mut guard = lock_session(&s11)?;
+            let cap = max_rows.clamp(1, 500) as usize;
+            let req = QueryRequest::mcp(query, Some(cap));
+            let res = guard
+                .query_readonly_sql(&req)
+                .map_err(|e| Box::new(EvalAltResult::from(e.to_string())))?;
+            to_dyn(&res)
+        },
+    );
+
+    // cypher(query) — v2.0.0 deprecation stub pointing callers to `sql(query)`
+    engine.register_fn(
+        "cypher",
+        move |_query: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let err = StoreError::CypherDeprecated {
+                hint: "Use `sql(query)` in Rhai scripts instead. Examples:\n  \
+                    • sql(\"SELECT name, file, transitive_loop_depth FROM nodes WHERE kind = 'Function' ORDER BY transitive_loop_depth DESC LIMIT 20\")\n  \
+                    • sql(\"SELECT s.name, s.file, e.call_site_line FROM edges e JOIN nodes s ON s.id = e.from_id JOIN nodes t ON t.id = e.to_id WHERE e.kind = 'CALLS' AND t.name = 'target'\")\n  \
+                    • sql(\"SELECT n.name, bm25(fts_nodes) AS score FROM fts_nodes JOIN nodes n ON n.seq = fts_nodes.rowid WHERE fts_nodes MATCH 'auth' ORDER BY score LIMIT 20\")"
+                    .to_string(),
             };
-            let rows = repo
-                .execute_readonly_cypher(query, 50)
-                .map_err(|e| Box::new(EvalAltResult::from(e.to_string())))?;
-            to_dyn(&rows)
+            Err(Box::new(EvalAltResult::from(err.to_string())))
         },
     );
 }
@@ -642,5 +670,52 @@ mod tests {
         assert_eq!(gated.result["status"], "blocked_requires_force");
         assert_eq!(gated.result["is_error"], true);
         assert!(!std::fs::read_to_string(&file).unwrap().contains("tax: i32"));
+    }
+
+    #[test]
+    fn test_rhai_sql_executes_sandboxed_queries_and_cypher_returns_deprecation_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("svc.rs");
+        std::fs::write(
+            &file,
+            "pub fn helper(x: i32) -> i32 { x + 1 }\npub fn entry(n: i32) -> i32 { helper(n) }\n",
+        )
+        .unwrap();
+
+        let mut session = WorkspaceSession::open_in_memory(dir.path().to_path_buf(), true);
+        session.ensure_indexed(None, 100).unwrap();
+
+        let sql_ok = ScriptEngine::eval(
+            &mut session,
+            ScriptProfile::ReadOnly,
+            r#"
+                let res = sql("SELECT name FROM nodes WHERE kind = 'Function' ORDER BY name ASC");
+                #{ columns: res.columns, rows: res.rows, backend: res.backend }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(sql_ok.result["backend"], "sqlite");
+        assert_eq!(sql_ok.result["columns"], serde_json::json!(["name"]));
+        assert_eq!(
+            sql_ok.result["rows"],
+            serde_json::json!([["entry"], ["helper"]])
+        );
+
+        let write_blocked = ScriptEngine::eval(
+            &mut session,
+            ScriptProfile::ReadOnly,
+            r#"sql("DELETE FROM nodes")"#,
+        );
+        assert!(write_blocked.is_err());
+
+        let cypher_err = ScriptEngine::eval(
+            &mut session,
+            ScriptProfile::ReadOnly,
+            r#"cypher("MATCH (n:ChronosNode) RETURN n.name")"#,
+        )
+        .expect_err("Deprecated cypher() must return actionable SQL migration error");
+        let msg = cypher_err.to_string();
+        assert!(msg.contains("sql(query)"), "Missing sql() hint: {msg}");
+        assert!(msg.contains("SELECT"), "Missing SELECT example: {msg}");
     }
 }

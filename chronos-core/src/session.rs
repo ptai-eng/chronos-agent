@@ -1,8 +1,8 @@
 //! # WorkspaceSession — Deep Canonical Workspace Lifecycle Manager
 //!
 //! Consolidates workspace validation, ignore-list directory walking, incremental
-//! xxHash64 AST indexing, KuzuDB delta persistence, git coupling ingestion,
-//! contract diffing, and write/readonly guards behind a single deep module.
+//! xxHash64 AST indexing, SQLite WAL/FTS5 persistence (`GraphStore`), git coupling
+//! ingestion, contract diffing, telemetry hydration, and `--readonly` guards.
 
 use crate::{
     ast::{
@@ -14,33 +14,33 @@ use crate::{
     },
     contract::{broker::ContractEvent, ContractEngine},
     graph::{
-        git_coupling::ingest_git_co_changes,
-        persistent::{compute_file_xxhash64, GraphRepository},
+        git_coupling::{ingest_git_co_changes, mine_git_co_changes},
         schema::ChronosGraph,
+        store::{
+            build_file_hash_record, compute_bytes_xxhash64, compute_file_xxhash64, FileDelta,
+            FileHashRecord, GraphPersistBatch, GraphStore, MigrationReport, QueryRequest,
+            QueryResult, SqliteGraphStore, StoreError, DEFAULT_IN_MEMORY_SNAPSHOT_MAX_NODES,
+        },
     },
     script::{ScriptEngine, ScriptEvalOutcome, ScriptProfile},
+    telemetry::{
+        adapter::TelemetrySession,
+        hydration::{collect_telemetry_upsert_rows, hydrate_graph, HydrationReport},
+    },
 };
+#[path = "session_paths.rs"]
+mod paths;
+pub use paths::{
+    collect_supported_files, normalize_workspace_root, strip_windows_verbatim, IGNORED_DIR_NAMES,
+};
+use paths::resolve_nonexistent_within_workspace;
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
-use tracing::{info, warn};
-
-/// Canonical directory names excluded from automated workspace indexing.
-pub const IGNORED_DIR_NAMES: &[&str] = &[
-    ".git",
-    "node_modules",
-    "target",
-    ".venv",
-    "venv",
-    ".chronos",
-    "dist",
-    "build",
-    "out",
-    "__pycache__",
-    ".next",
-    ".turbo",
-];
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tracing::{debug, info, warn};
 
 /// Summary of a workspace or scoped batch index operation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -75,49 +75,73 @@ pub struct FileIndexReport {
 pub struct WorkspaceSession {
     pub workspace_root: PathBuf,
     pub graph: ChronosGraph,
-    pub repo: Option<GraphRepository>,
+    pub store: Option<Arc<dyn GraphStore>>,
     pub contracts: ContractEngine,
     pub readonly: bool,
+    pub dirty_gen: u64,
+    pub persisted_gen: u64,
+    pub last_migration: Option<MigrationReport>,
     /// Tracks last indexed `xxHash64` per canonical file path so `FileWatcher` bursts
     /// after direct AST writes skip redundant re-parsing in <0.2ms.
     pub last_indexed_hashes: HashMap<PathBuf, String>,
 }
 
 impl WorkspaceSession {
-    /// Open a workspace session backed by `.chronos/graph.kuzu` when writable/present,
-    /// falling back cleanly to pure in-memory mode if persistence is unavailable.
+    /// Open a workspace session backed by `.chronos/graph.db` when writable/present,
+    /// falling back cleanly to pure in-memory mode if persistence is unavailable or unsafe.
     pub fn open(workspace_root: PathBuf, readonly: bool) -> Result<Self> {
         let root = normalize_workspace_root(&workspace_root);
-        let db_path = root.join(".chronos").join("graph.kuzu");
-        let repo = open_repository_if_allowed(&db_path, readonly);
+        let (store, last_migration) = open_store_if_allowed(&root, readonly);
 
         let mut graph = ChronosGraph::with_workspace_root(root.clone());
-        if let Some(ref r) = repo {
-            match r.load_into_graph(&mut graph) {
-                Ok(count) => info!("Restored {} nodes from persisted graph", count),
-                Err(e) => warn!("Failed to restore persisted graph (starting empty): {}", e),
+        let mut last_indexed_hashes = HashMap::new();
+        let needs_full_reindex = last_migration
+            .as_ref()
+            .is_some_and(|m| m.needs_full_reindex);
+
+        if let Some(ref s) = store {
+            if !needs_full_reindex {
+                match s.load_into_graph(&mut graph) {
+                    Ok(rep) => info!(
+                        "Restored {} nodes, {} edges from SQLite graph store",
+                        rep.nodes_loaded, rep.edges_loaded
+                    ),
+                    Err(e) => warn!("Failed to restore persisted graph (starting empty): {}", e),
+                }
+                if let Ok(hashes) = s.load_file_hashes() {
+                    for (rel, rec) in hashes {
+                        let abs = graph.resolve_disk_path(Path::new(&rel));
+                        last_indexed_hashes.insert(abs, rec.xxhash64);
+                    }
+                }
             }
         }
 
         Ok(Self {
             workspace_root: root,
             graph,
-            repo,
+            store,
             contracts: ContractEngine::new(),
             readonly,
-            last_indexed_hashes: HashMap::new(),
+            dirty_gen: 0,
+            persisted_gen: 0,
+            last_migration,
+            last_indexed_hashes,
         })
     }
 
-    /// Create an in-memory-only session without opening or creating `.chronos/graph.kuzu`.
+    /// Create an in-memory-only session without opening or creating `.chronos/graph.db`.
     pub fn open_in_memory(workspace_root: PathBuf, readonly: bool) -> Self {
         let root = normalize_workspace_root(&workspace_root);
         Self {
             graph: ChronosGraph::with_workspace_root(root.clone()),
             workspace_root: root,
-            repo: None,
+            store: None,
             contracts: ContractEngine::new(),
             readonly,
+            dirty_gen: 0,
+            persisted_gen: 0,
+            last_migration: None,
             last_indexed_hashes: HashMap::new(),
         }
     }
@@ -131,8 +155,11 @@ impl WorkspaceSession {
         let reopened = Self::open(normalized, self.readonly)?;
         self.workspace_root = reopened.workspace_root;
         self.graph = reopened.graph;
-        self.repo = reopened.repo;
+        self.store = reopened.store;
         self.contracts = reopened.contracts;
+        self.dirty_gen = reopened.dirty_gen;
+        self.persisted_gen = reopened.persisted_gen;
+        self.last_migration = reopened.last_migration;
         self.last_indexed_hashes = reopened.last_indexed_hashes;
         Ok(())
     }
@@ -149,15 +176,97 @@ impl WorkspaceSession {
         &self.contracts
     }
 
-    pub fn repo(&self) -> Option<&GraphRepository> {
-        self.repo.as_ref()
+    pub fn store(&self) -> Option<&Arc<dyn GraphStore>> {
+        self.store.as_ref()
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.dirty_gen = self.dirty_gen.wrapping_add(1);
+    }
+
+    pub fn mark_persisted(&mut self) {
+        self.persisted_gen = self.dirty_gen;
     }
 
     pub fn ensure_writable(&self) -> Result<()> {
         if self.readonly {
-            anyhow::bail!("CHRONOS is running in --readonly mode; workspace modifications are disabled.");
+            anyhow::bail!(
+                "CHRONOS is running in --readonly mode; workspace modifications are disabled."
+            );
         }
         Ok(())
+    }
+
+    /// Return a `GraphStore` handle ready for read-only SQL queries.
+    ///
+    /// - Syncs to disk ONLY when `!self.readonly && self.dirty_gen != self.persisted_gen`.
+    /// - In `--readonly` mode, performs strictly ZERO disk writes; if `store` is `None`
+    ///   (no `.chronos/graph.db`) or in-memory state diverged from disk, builds an
+    ///   on-demand `:memory:` SQLite snapshot capped at `DEFAULT_IN_MEMORY_SNAPSHOT_MAX_NODES`.
+    pub fn prepare_query_store(&mut self) -> Result<Arc<dyn GraphStore>, StoreError> {
+        if let Some(ref store) = self.store {
+            if !self.readonly && self.dirty_gen != self.persisted_gen {
+                let hashes = self.collect_cached_file_hash_records();
+                let batch = GraphPersistBatch {
+                    graph: &self.graph,
+                    file_hashes: &hashes,
+                    co_changes: None,
+                    cochange_head_sha: None,
+                    scip_ingest_meta: None,
+                };
+                store.replace_all(&batch)?;
+                self.persisted_gen = self.dirty_gen;
+                return Ok(Arc::clone(store));
+            }
+            if !self.readonly || self.dirty_gen == self.persisted_gen {
+                return Ok(Arc::clone(store));
+            }
+        }
+
+        let mem = SqliteGraphStore::from_graph_in_memory_snapshot(
+            &self.graph,
+            DEFAULT_IN_MEMORY_SNAPSHOT_MAX_NODES,
+        )?;
+        Ok(Arc::new(mem) as Arc<dyn GraphStore>)
+    }
+
+    /// Execute a sandboxed read-only SQL query against the session's `GraphStore`
+    /// (or on-demand `:memory:` SQLite snapshot when disk persistence is absent).
+    pub fn query_readonly_sql(&mut self, req: &QueryRequest) -> Result<QueryResult, StoreError> {
+        let store = self.prepare_query_store()?;
+        store.query_readonly(req)
+    }
+
+    /// Hydrate runtime telemetry into `self.graph` and persist via
+    /// `GraphStore::upsert_telemetry_batch` when `!self.readonly`.
+    pub fn hydrate_telemetry(&mut self, telemetry_session: &TelemetrySession) -> HydrationReport {
+        let was_dirty = self.dirty_gen != self.persisted_gen;
+        let report = hydrate_graph(&mut self.graph, telemetry_session);
+        self.mark_dirty();
+
+        if !self.readonly {
+            if let Some(ref store) = self.store {
+                if was_dirty {
+                    let hashes = self.collect_cached_file_hash_records();
+                    let batch = GraphPersistBatch {
+                        graph: &self.graph,
+                        file_hashes: &hashes,
+                        co_changes: None,
+                        cochange_head_sha: None,
+                        scip_ingest_meta: None,
+                    };
+                    if let Err(e) = store.replace_all(&batch) {
+                        warn!("SQLite pre-telemetry sync failed: {}", e);
+                    }
+                }
+                let (rows, last_hydrated) = collect_telemetry_upsert_rows(&self.graph);
+                match store.upsert_telemetry_batch(&rows, &last_hydrated) {
+                    Ok(_) => self.mark_persisted(),
+                    Err(e) => warn!("SQLite telemetry batch upsert failed: {}", e),
+                }
+            }
+        }
+        report
     }
 
     /// Validate that `candidate` (relative or absolute) resolves strictly inside `workspace_root`.
@@ -242,6 +351,7 @@ impl WorkspaceSession {
         scope: Option<&Path>,
         max_files: usize,
     ) -> Result<IndexStats> {
+        let full_workspace = scope.is_none();
         let files = match scope {
             Some(p) => {
                 let resolved = self.validate_workspace_path(p)?;
@@ -259,7 +369,7 @@ impl WorkspaceSession {
                 out
             }
         };
-        self.index_file_list(&files, false)
+        self.index_file_list(&files, false, full_workspace)
     }
 
     /// Index an explicit list of files/directories (used by CLI subcommands with optional `-f` args).
@@ -285,44 +395,129 @@ impl WorkspaceSession {
                 targets.push(resolved);
             }
         }
-        self.index_file_list(&targets, true)
+        self.index_file_list(&targets, true, false)
     }
 
-    fn index_file_list(&mut self, files: &[PathBuf], force_explicit: bool) -> Result<IndexStats> {
+    fn index_file_list(
+        &mut self,
+        files: &[PathBuf],
+        force_explicit: bool,
+        full_workspace: bool,
+    ) -> Result<IndexStats> {
         let mut dispatcher = LanguageDispatcher::new()?;
         let mut files_reparsed = 0usize;
         let mut unchanged_files = 0usize;
 
         if !self.readonly {
-            if let Some(ref repo) = self.repo {
-                let sync = repo.sync_workspace_incremental(&mut self.graph, files, &mut dispatcher)?;
-                files_reparsed = sync.re_parsed_files;
-                unchanged_files = sync.unchanged_files;
+            if let Some(store) = self.store.clone() {
+                let persisted_hashes = store.load_file_hashes().unwrap_or_default();
+                let initial_empty = self.graph.node_count() == 0 || persisted_hashes.is_empty();
+                let mut changed_hashes: Vec<(String, FileHashRecord)> = Vec::new();
+                let mut seen_rel: HashSet<String> = HashSet::with_capacity(files.len());
+
                 for f in files {
-                    if let Ok(h) = compute_file_xxhash64(f) {
-                        let clean_p = strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
-                        self.last_indexed_hashes.insert(clean_p, h);
+                    let clean_p =
+                        strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
+                    let file_rel = self.graph.normalize_file_path(&clean_p);
+                    seen_rel.insert(file_rel.clone());
+
+                    let Ok(raw_bytes) = std::fs::read(&clean_p) else {
+                        continue;
+                    };
+                    let digest = compute_bytes_xxhash64(&raw_bytes);
+                    let is_unchanged = !force_explicit
+                        && !initial_empty
+                        && persisted_hashes
+                            .get(&file_rel)
+                            .is_some_and(|rec| rec.xxhash64 == digest);
+
+                    if is_unchanged {
+                        unchanged_files += 1;
+                        self.last_indexed_hashes.insert(clean_p, digest);
+                        continue;
                     }
-                }
-            } else if force_explicit || self.graph.node_count() == 0 {
-                for f in files {
-                    if let Ok(parsed) = dispatcher.parse_file(f) {
-                        if force_explicit {
-                            self.graph.remove_nodes_for_file(f);
-                        }
+
+                    let source = String::from_utf8_lossy(&raw_bytes);
+                    if let Ok(parsed) = dispatcher.parse_source(&clean_p, &source) {
+                        self.graph.remove_nodes_for_file(&clean_p);
                         self.graph.ingest_parsed_module_deferred(&parsed);
                         files_reparsed += 1;
-                        if let Ok(h) = compute_file_xxhash64(f) {
-                            let clean_p = strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
-                            self.last_indexed_hashes.insert(clean_p, h);
+                        let rec = build_file_hash_record(file_rel.clone(), &clean_p, digest.clone());
+                        changed_hashes.push((file_rel, rec));
+                        self.last_indexed_hashes.insert(clean_p, digest);
+                    }
+                }
+
+                let mut deleted_rels = Vec::new();
+                if full_workspace {
+                    for old_rel in persisted_hashes.keys() {
+                        if !seen_rel.contains(old_rel) {
+                            let old_abs = self.graph.resolve_disk_path(Path::new(old_rel));
+                            self.graph.remove_nodes_for_file(&old_abs);
+                            self.last_indexed_hashes.remove(&old_abs);
+                            deleted_rels.push(old_rel.clone());
                         }
                     }
                 }
-                self.graph.resolve_pending_calls_and_routes();
-            } else {
-                unchanged_files = files.len();
+
+                if files_reparsed > 0 || !deleted_rels.is_empty() {
+                    self.graph.resolve_pending_calls_and_routes();
+                    self.mark_dirty();
+                }
+
+                let git_co_change_edges =
+                    ingest_git_co_changes(&mut self.graph, &self.workspace_root, 200);
+                if git_co_change_edges > 0 {
+                    self.mark_dirty();
+                }
+
+                if self.dirty_gen != self.persisted_gen {
+                    let changed_total = changed_hashes.len() + deleted_rels.len();
+                    let use_full_replace = initial_empty
+                        || git_co_change_edges > 0
+                        || changed_total * 4 >= files.len().max(1);
+
+                    let persist_res = if use_full_replace {
+                        let co_changes = mine_git_co_changes(&self.workspace_root, 200);
+                        let all_hashes = self.collect_cached_file_hash_records();
+                        let batch = GraphPersistBatch {
+                            graph: &self.graph,
+                            file_hashes: &all_hashes,
+                            co_changes: (!co_changes.is_empty()).then_some(co_changes.as_slice()),
+                            cochange_head_sha: None,
+                            scip_ingest_meta: None,
+                        };
+                        store.replace_all(&batch)
+                    } else {
+                        let mut deltas = Vec::with_capacity(changed_total);
+                        for (rel, rec) in &changed_hashes {
+                            deltas.push(FileDelta::from_graph(&self.graph, rel.clone(), Some(rec)));
+                        }
+                        for rel in &deleted_rels {
+                            deltas.push(FileDelta::from_graph(&self.graph, rel.clone(), None));
+                        }
+                        store.apply_multi_file_delta(&deltas)
+                    };
+
+                    match persist_res {
+                        Ok(_) => self.mark_persisted(),
+                        Err(e) => warn!("SQLite workspace sync failed: {}", e),
+                    }
+                }
+
+                return Ok(IndexStats {
+                    files_scanned: files.len(),
+                    files_reparsed,
+                    unchanged_files,
+                    total_nodes: self.graph.node_count(),
+                    total_edges: self.graph.edge_count(),
+                    git_co_change_edges,
+                });
             }
-        } else if force_explicit || self.graph.node_count() == 0 {
+        }
+
+        // Pure in-memory or `--readonly` path: zero disk writes.
+        if force_explicit || self.graph.node_count() == 0 {
             for f in files {
                 if let Ok(parsed) = dispatcher.parse_file(f) {
                     if force_explicit {
@@ -331,17 +526,24 @@ impl WorkspaceSession {
                     self.graph.ingest_parsed_module_deferred(&parsed);
                     files_reparsed += 1;
                     if let Ok(h) = compute_file_xxhash64(f) {
-                        let clean_p = strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
+                        let clean_p =
+                            strip_windows_verbatim(f.canonicalize().unwrap_or_else(|_| f.clone()));
                         self.last_indexed_hashes.insert(clean_p, h);
                     }
                 }
             }
-            self.graph.resolve_pending_calls_and_routes();
+            if files_reparsed > 0 {
+                self.graph.resolve_pending_calls_and_routes();
+                self.mark_dirty();
+            }
         } else {
             unchanged_files = files.len();
         }
 
         let git_co_change_edges = ingest_git_co_changes(&mut self.graph, &self.workspace_root, 200);
+        if git_co_change_edges > 0 {
+            self.mark_dirty();
+        }
 
         Ok(IndexStats {
             files_scanned: files.len(),
@@ -358,7 +560,7 @@ impl WorkspaceSession {
     /// 2. Evict all stale nodes previously belonging to this file
     /// 3. Parse fresh AST and ingest updated symbols + resolve call/route edges
     /// 4. Run polyglot ContractEngine diff cross-referenced with downstream callers
-    /// 5. Flush file-scoped KuzuDB delta + xxHash64
+    /// 5. Flush file-scoped SQLite delta (preserving incoming edges) + xxHash64
     pub async fn index_file(&mut self, file_path: &Path) -> Result<FileIndexReport> {
         let abs_path = self.validate_workspace_path(file_path)?;
         if !abs_path.exists() {
@@ -400,6 +602,7 @@ impl WorkspaceSession {
         self.graph.remove_nodes_for_file(&abs_path);
         let nodes_inserted = self.graph.ingest_parsed_module_deferred(&parsed);
         let edges_added = self.graph.resolve_pending_calls_and_routes();
+        self.mark_dirty();
 
         let breaking_contract_event = self
             .contracts
@@ -407,13 +610,18 @@ impl WorkspaceSession {
             .await;
 
         if !self.readonly {
-            if let Some(ref repo) = self.repo {
-                if let Err(e) = repo.sync_file_delta(&self.graph, &abs_path, Some(&current_hash)) {
-                    warn!(
-                        "KuzuDB delta sync failed for {}: {}",
+            if let Some(ref store) = self.store {
+                let file_rel = self.graph.normalize_file_path(&abs_path);
+                let hash_rec =
+                    build_file_hash_record(file_rel.clone(), &abs_path, current_hash.clone());
+                let delta = FileDelta::from_graph(&self.graph, file_rel, Some(&hash_rec));
+                match store.apply_file_delta(&delta) {
+                    Ok(_) => self.mark_persisted(),
+                    Err(e) => warn!(
+                        "SQLite delta sync failed for {}: {}",
                         abs_path.display(),
                         e
-                    );
+                    ),
                 }
             }
         }
@@ -442,283 +650,74 @@ impl WorkspaceSession {
         let disk_path = self.graph.resolve_disk_path(file_path);
         self.last_indexed_hashes.remove(&disk_path);
         self.graph.remove_nodes_for_file(file_path);
+        self.mark_dirty();
         if !self.readonly {
-            if let Some(ref repo) = self.repo {
-                if let Err(e) = repo.sync_file_delta(&self.graph, file_path, None) {
-                    warn!("Failed to evict deleted file {} from KuzuDB: {}", file_path.display(), e);
+            if let Some(ref store) = self.store {
+                let file_rel = self.graph.normalize_file_path(file_path);
+                let delta = FileDelta::from_graph(&self.graph, file_rel, None);
+                match store.apply_file_delta(&delta) {
+                    Ok(_) => self.mark_persisted(),
+                    Err(e) => warn!(
+                        "Failed to evict deleted file {} from SQLite store: {}",
+                        file_path.display(),
+                        e
+                    ),
                 }
             }
         }
     }
+
+    fn collect_cached_file_hash_records(&self) -> Vec<FileHashRecord> {
+        let mut out = Vec::with_capacity(self.last_indexed_hashes.len());
+        for (abs_path, hash) in &self.last_indexed_hashes {
+            let rel = self.graph.normalize_file_path(abs_path);
+            out.push(build_file_hash_record(rel, abs_path, hash.clone()));
+        }
+        out
+    }
 }
 
-/// Walk `dir` collecting supported source files up to `max_files` while respecting `IGNORED_DIR_NAMES`.
-pub fn collect_supported_files(dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
-    if out.len() >= max_files {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if out.len() >= max_files {
-            break;
-        }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
-            if IGNORED_DIR_NAMES.iter().any(|ignored| *ignored == name) {
-                continue;
+fn open_store_if_allowed(
+    workspace_root: &Path,
+    readonly: bool,
+) -> (Option<Arc<dyn GraphStore>>, Option<MigrationReport>) {
+    match SqliteGraphStore::open(workspace_root, readonly) {
+        Ok((sqlite, report)) => {
+            if !report.cleaned_legacy_artifacts.is_empty() {
+                info!(
+                    "Migrated legacy KuzuDB artifacts from .chronos/: {:?}",
+                    report.cleaned_legacy_artifacts
+                );
             }
-            collect_supported_files(&path, out, max_files);
-        } else if LanguageDispatcher::is_supported(&path) {
-            out.push(path);
-        }
-    }
-}
-
-/// Clean URI prefixes and strip Windows `\\?\` verbatim prefix after canonicalization.
-pub fn normalize_workspace_root(raw: &Path) -> PathBuf {
-    let text = raw.to_string_lossy();
-    let uri_cleaned = if let Some(rest) = text.strip_prefix("file://") {
-        // Handle `file:///C:/...` on Windows vs `file:///unix/path`
-        if rest.starts_with('/') && rest.as_bytes().get(2) == Some(&b':') {
-            PathBuf::from(&rest[1..])
-        } else {
-            PathBuf::from(rest)
-        }
-    } else {
-        raw.to_path_buf()
-    };
-
-    let canonical = uri_cleaned.canonicalize().unwrap_or(uri_cleaned);
-    strip_windows_verbatim(canonical)
-}
-
-/// Strip Windows `\\?\` verbatim prefixes while preserving UNC network paths
-/// (`\\?\UNC\server\share` -> `\\server\share`).
-pub fn strip_windows_verbatim(path: PathBuf) -> PathBuf {
-    let s = path.to_string_lossy();
-    if s.len() >= 8 && s[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{}", &s[8..]))
-    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        PathBuf::from(stripped)
-    } else {
-        path
-    }
-}
-
-fn resolve_nonexistent_within_workspace(target: &Path) -> Result<PathBuf> {
-    let lexical = lexically_normalize(target);
-    let mut missing_suffix: Vec<std::ffi::OsString> = Vec::new();
-    let mut cursor = lexical.clone();
-
-    while !cursor.exists() {
-        match cursor.file_name() {
-            Some(name) => {
-                missing_suffix.push(name.to_os_string());
-                if !cursor.pop() {
-                    break;
-                }
+            for w in &report.warnings {
+                warn!("Storage migration warning: {}", w);
             }
-            None => break,
+            (Some(Arc::new(sqlite) as Arc<dyn GraphStore>), Some(report))
+        }
+        Err(StoreError::UnsafePath(msg)) => {
+            warn!(
+                "Refusing unsafe .chronos storage path ({}); falling back to in-memory mode",
+                msg
+            );
+            (None, None)
+        }
+        Err(e) if readonly => {
+            debug!(
+                "No readable SQLite graph in --readonly mode ({}); using in-memory mode with on-demand SQL snapshots",
+                e
+            );
+            (None, None)
+        }
+        Err(e) => {
+            warn!(
+                "SQLite storage unavailable ({}); falling back to in-memory mode",
+                e
+            );
+            (None, None)
         }
     }
-
-    if cursor.exists() {
-        let mut base = strip_windows_verbatim(cursor.canonicalize()?);
-        for seg in missing_suffix.into_iter().rev() {
-            base.push(seg);
-        }
-        Ok(base)
-    } else {
-        Ok(lexical)
-    }
-}
-
-fn lexically_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-fn open_repository_if_allowed(db_path: &Path, readonly: bool) -> Option<GraphRepository> {
-    if readonly && !db_path.exists() {
-        return None;
-    }
-    if !readonly {
-        if let Some(parent) = db_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-    }
-    GraphRepository::open(db_path)
-        .map_err(|e| warn!("KuzuDB unavailable: {} (using in-memory only)", e))
-        .ok()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_index_file_evicts_deleted_symbols_and_updates_repo_delta() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("src").join("service.rs");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(
-            &file,
-            "pub fn legacy_alpha(x: i32) -> i32 { x + 1 }\npub fn keep_beta(y: i32) -> i32 { y * 2 }\n",
-        )
-        .unwrap();
-
-        let mut session = WorkspaceSession::open(dir.path().to_path_buf(), false).unwrap();
-        let first = session.index_file(&file).await.unwrap();
-        assert_eq!(first.functions, 2);
-        assert!(session.graph.resolve_first_symbol("legacy_alpha", None).is_some());
-        assert!(session.graph.resolve_first_symbol("keep_beta", None).is_some());
-
-        // Overwrite file removing `legacy_alpha` and renaming/adding `fresh_gamma`
-        std::fs::write(
-            &file,
-            "pub fn keep_beta(y: i32) -> i32 { y * 2 }\npub fn fresh_gamma(z: i32) -> i32 { z + 3 }\n",
-        )
-        .unwrap();
-
-        let second = session.index_file(&file).await.unwrap();
-        assert_eq!(second.functions, 2);
-        assert!(
-            session.graph.resolve_first_symbol("legacy_alpha", None).is_none(),
-            "BUG-02 regression: deleted symbol legacy_alpha must be evicted on re-index"
-        );
-        assert!(session.graph.resolve_first_symbol("keep_beta", None).is_some());
-        assert!(session.graph.resolve_first_symbol("fresh_gamma", None).is_some());
-
-        // Verify KuzuDB delta persistence also dropped the deleted node
-        drop(session);
-        let restored = WorkspaceSession::open(dir.path().to_path_buf(), false).unwrap();
-        assert!(
-            restored.graph.resolve_first_symbol("legacy_alpha", None).is_none(),
-            "BUG-02/BUG-03: evicted symbol must not reappear from persisted KuzuDB"
-        );
-        assert!(restored.graph.resolve_first_symbol("fresh_gamma", None).is_some());
-    }
-
-    #[test]
-    fn test_validate_workspace_path_rejects_escape_and_enforces_readonly() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = dir.path().parent().unwrap().join("escape_target.rs");
-        let session = WorkspaceSession::open_in_memory(dir.path().to_path_buf(), true);
-
-        assert!(session.validate_workspace_path(&outside).is_err());
-        assert!(session
-            .validate_workspace_path(Path::new("../outside_rel.rs"))
-            .is_err());
-        assert!(session
-            .validate_workspace_path(Path::new("src/new_file.rs"))
-            .is_ok());
-        assert!(session.ensure_writable().is_err());
-    }
-
-    #[test]
-    fn test_collect_supported_files_respects_canonical_ignore_list() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("src")).unwrap();
-        std::fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
-        std::fs::create_dir_all(dir.path().join("target/debug")).unwrap();
-        std::fs::create_dir_all(dir.path().join("__pycache__")).unwrap();
-
-        std::fs::write(dir.path().join("src/app.ts"), "export function ok() {}").unwrap();
-        std::fs::write(
-            dir.path().join("node_modules/pkg/index.ts"),
-            "export function ignoreMe() {}",
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("target/debug/gen.rs"), "fn ignore_me() {}").unwrap();
-        std::fs::write(dir.path().join("__pycache__/mod.py"), "def ignore_me(): pass").unwrap();
-
-        let mut out = Vec::new();
-        collect_supported_files(dir.path(), &mut out, 100);
-        assert_eq!(out.len(), 1);
-        assert!(out[0].ends_with("app.ts"));
-    }
-
-    #[tokio::test]
-    async fn test_index_file_skips_unchanged_xxhash64() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("src").join("cached.rs");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, "pub fn stable() -> i32 { 42 }\n").unwrap();
-
-        let mut session = WorkspaceSession::open_in_memory(dir.path().to_path_buf(), false);
-        let first = session.index_file(&file).await.unwrap();
-        assert!(!first.skipped_unchanged);
-        assert_eq!(first.functions, 1);
-
-        // Second call without modifying file content short-circuits via xxHash64
-        let second = session.index_file(&file).await.unwrap();
-        assert!(second.skipped_unchanged);
-        assert_eq!(second.functions, 0);
-
-        // Editing content invalidates xxHash64 cache and triggers full re-parse
-        std::fs::write(&file, "pub fn stable() -> i32 { 43 }\n").unwrap();
-        let third = session.index_file(&file).await.unwrap();
-        assert!(!third.skipped_unchanged);
-        assert_eq!(third.functions, 1);
-
-        // Verify workspace-relative POSIX NodeId & SourceLocation.file
-        let node = session.graph.resolve_first_symbol("stable", None).unwrap();
-        assert_eq!(node.location.file.to_string_lossy(), "src/cached.rs");
-        assert_eq!(node.id.0, "src/cached.rs::Function::stable");
-        assert_eq!(session.graph.resolve_disk_path(&node.location.file), file);
-    }
-
-    #[test]
-    fn test_strip_windows_verbatim_preserves_unc_paths() {
-        assert_eq!(
-            strip_windows_verbatim(PathBuf::from(r"\\?\C:\Project\CHRONOS-AGENT")),
-            PathBuf::from(r"C:\Project\CHRONOS-AGENT")
-        );
-        assert_eq!(
-            strip_windows_verbatim(PathBuf::from(r"\\?\UNC\fileserver\share\repo")),
-            PathBuf::from(r"\\fileserver\share\repo")
-        );
-        assert_eq!(
-            strip_windows_verbatim(PathBuf::from(r"\\?\unc\fileserver\share\repo")),
-            PathBuf::from(r"\\fileserver\share\repo")
-        );
-    }
-
-    #[tokio::test]
-    async fn test_readonly_evict_file_makes_zero_disk_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("src").join("ro.rs");
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, "pub fn ro_fn() -> i32 { 1 }\n").unwrap();
-
-        {
-            let mut rw = WorkspaceSession::open(dir.path().to_path_buf(), false).unwrap();
-            rw.index_file(&file).await.unwrap();
-        }
-        let db_path = dir.path().join(".chronos").join("graph.kuzu");
-        let mut ro = WorkspaceSession::open(dir.path().to_path_buf(), true).unwrap();
-        assert!(ro.graph.resolve_first_symbol("ro_fn", None).is_some());
-        let mtime_before = std::fs::metadata(&db_path).unwrap().modified().unwrap();
-        ro.evict_file(&file);
-        assert!(ro.graph.resolve_first_symbol("ro_fn", None).is_none());
-        let mtime_after = std::fs::metadata(&db_path).unwrap().modified().unwrap();
-        assert_eq!(mtime_before, mtime_after, "evict_file must not write to disk in --readonly");
-        drop(ro);
-
-        // Persisted DB still contains ro_fn because --readonly did not persist the eviction
-        let reopened = WorkspaceSession::open(dir.path().to_path_buf(), true).unwrap();
-        assert!(reopened.graph.resolve_first_symbol("ro_fn", None).is_some());
-    }
-}
+#[path = "session_tests.rs"]
+mod tests;
