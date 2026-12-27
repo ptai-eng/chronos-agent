@@ -17,13 +17,14 @@ use tracing_subscriber::FmtSubscriber;
     name = "chronos-mcp",
     version = env!("CARGO_PKG_VERSION"),
     about = "CHRONOS-AGENT MCP Server — 5D Code Graph, AST Symbol Editing & Refactoring",
-    long_about = r#"CHRONOS MCP Server exposes 14 tools over the Model Context Protocol:
+    long_about = r#"CHRONOS MCP Server exposes 15 tools over the Model Context Protocol:
 
   Exploration & Search : chronos_explore, chronos_search_graph, chronos_get_snippet,
                          chronos_get_architecture, chronos_query_graph
   Analysis & Risk      : chronos_analyze_file, chronos_blast_radius, chronos_query_hotspots,
                          chronos_mutation_gate, chronos_contract_status, chronos_hydrate_telemetry
-  Scaffolding & Edits  : chronos_generate_agents_md, chronos_edit_symbol, chronos_refactor_symbol
+  Scaffolding & Edits  : chronos_generate_agents_md, chronos_edit_symbol, chronos_refactor_symbol,
+                         chronos_apply_plan
 
 Changed source files are re-parsed automatically (disable with --no-watch).
 Pass --readonly to hide write tools and block source mutations.

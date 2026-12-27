@@ -31,7 +31,7 @@ permissions:
 
 | Input | Default | Description |
 | :--- | :--- | :--- |
-| `version` | `v2.0.0` | Pinned CHRONOS-AGENT GitHub Release tag (`^vX.Y.Z`) |
+| `version` | `v2.1.0` | Pinned CHRONOS-AGENT GitHub Release tag (`^vX.Y.Z`) |
 | `fail-on` | `none` | Gate threshold: `none` (advisory), `medium`, `high`, or `critical` |
 | `min-cochange` | `60` | Minimum Git co-change coupling percentage (`0`–`100`) |
 | `upload-sarif` | `true` | Upload OASIS SARIF 2.1.0 to GitHub Code Scanning |

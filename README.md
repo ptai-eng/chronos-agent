@@ -13,7 +13,7 @@
   <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.ptai-eng/chronos-agent"><img src="https://img.shields.io/badge/MCP%20Registry-io.github.ptai--eng%2Fchronos--agent-0F766E?style=flat-square" alt="Official MCP Registry"></a>
   <a href="https://marketplace.visualstudio.com/items?itemName=ptai-eng.chronos-agent"><img src="https://img.shields.io/badge/VS%20Code%20Marketplace-CHRONOS%20Agent-007ACC?style=flat-square&logo=visualstudiocode&logoColor=white" alt="VS Code Marketplace"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-2021%20Edition-EB6C36?style=flat-square&logo=rust&logoColor=white" alt="Rust Edition"></a>
-  <a href="https://spec.modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-14%20Tools%20%282025--11--25%29-2E5AA8?style=flat-square" alt="MCP Protocol 14 Tools"></a>
+  <a href="https://spec.modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-15%20Tools%20%282025--11--25%29-2E5AA8?style=flat-square" alt="MCP Protocol 15 Tools"></a>
   <a href="./SECURITY.md"><img src="https://img.shields.io/badge/Security-Local--First-B42318?style=flat-square" alt="Local-First Security"></a>
   <a href="https://glama.ai/mcp/servers/ptai-eng/chronos-agent"><img src="https://glama.ai/mcp/servers/ptai-eng/chronos-agent/badges/score.svg" alt="Glama MCP Score"></a>
 </p>
@@ -79,7 +79,7 @@ Or drop `@ptai-eng/chronos-mcp` (or `chronos-mcp`) directly into any MCP client 
 - [Core Architecture](#core-architecture)
 - [Benchmarks & Scale Verification](#benchmarks--scale-verification)
 - [Capability Matrix](#capability-matrix)
-- [14 Canonical MCP Tools](#14-canonical-mcp-tools)
+- [15 Canonical MCP Tools](#15-canonical-mcp-tools)
 - [VS Code Extension](#vs-code-extension)
 - [CLI Command Suite & Build from Source](#cli-command-suite--build-from-source)
 - [Security & Local-First Guarantees](#security--local-first-guarantees)
@@ -128,9 +128,10 @@ See [`action/README.md`](./action/README.md) for inputs (`fail-on`, `min-cochang
 | **1. Streaming Parallel Indexer & Repeatable SCIP Overlay (`chronos index`)** | 5-stage `ignore` + `rayon` pipeline (`DEFAULT_MAX_FILES = 100,000`, `2 MiB` file cap, `mtime`/size + `xxHash64` incremental deltas, `cochange_head_sha` Git cache) persists to single-file `.chronos/graph.db` (**SQLite WAL/FTS5**). Repeatable `chronos index --scip <file>` overlays compiler-verified edges from `rust-analyzer`, `scip-typescript`, and `scip-python` with homonym pruning, staleness detection, and bounded protobuf decoding. |
 | **2. Fresh-Parse AST Editing (`chronos_edit_symbol` #13 & `chronos edit`)** | Reads current bytes from disk and parses a fresh Tree-sitter CST before every edit (`declaration_span` vs. `full_symbol_span`). Deduplicates `#[attributes]`, `@decorators`, and doc-comments, matches target column indentation, preserves UTF-8 BOM & `CRLF`/`LF` via `AtomicFileWriter`, and enforces a **2-Stage Gate** (Stage 1 syntax gate + Stage 2 signature contract & `fan_in > 0` check). |
 | **3. Edge-Verified Refactoring (`chronos_refactor_symbol` #14, `chronos rename`, `chronos delete`)** | Classifies AST identifiers while skipping comments and string literals, protects module-path prefixes (`use crate::math::math;`), blocks `blocked_ambiguous_rename` on candidates/homonyms/unresolved calls without `--force`, validates syntax on 100% of touched files before transactional rollback-safe commit, and hardens `safe_delete` against callers, tests, `ApiRoute`s, entrypoints, `pub`/export coverage gaps, and polyglot interface/trait overrides (Rust, TypeScript, Java, Go). |
-| **4. Progressive `chronos_explore` (#12) & Opt-In Hybrid LSP** | Supports `Class/*` wildcard outlines (with per-`impl` `NodeId` isolation in Rust), `include_body: false` signature outlines, `depth` child expansion, batch `queries[]`, inline `include_blast_radius`, and opt-in `LspSemanticAdapter` (`rust-analyzer`, `typescript-language-server`, `pyright`, `gopls`, `clangd`, `jdtls`). Delivers **-69% to -72% estimated tokens** and **3x–4x fewer round-trips** vs. grep+read in [`benchmarks/`](./benchmarks/README.md). |
-| **5. 7-Layer Read-Only SQL Sandbox & Sandboxed Rhai Engine (`chronos query`, `chronos eval`, `chronos repl`)** | `chronos_query_graph` and `chronos query` execute read-only SQL (`SELECT` / `WITH`) through a 7-layer SQLite sandbox (default-DENY authorizer, `SQLITE_LIMIT_*` caps, VM op & wall-clock interrupt). Embedded `rhai` (`Engine::new_raw()`, bounded at `50_000` ops, zero disk/network/shell I/O) exposes `sql(q)` under strict `ScriptProfile::ReadOnly` (MCP / `--readonly`) vs. `ScriptProfile::FullCli` profiles. |
-| **6. PR Diff Gate, SARIF & Offline HTML (`chronos diff` & `chronos export --html`)** | Single-pass PR impact analysis emits JSON, Markdown, OASIS SARIF (`CHRONOS001`–`006`), and zero-CDN `< 2 MB` interactive HTML reports from one full-workspace index pass, backed by the bundled Node 24 [`ptai-eng/chronos-action`](./action/README.md). |
+| **4. Transactional Patch Plans & 4-Gate Quality Delta (`chronos_apply_plan` #15, `chronos apply-plan`, `chronos verify`)** | Stages multi-file edits (`replace_symbol_body`, `insert_before_symbol`, `insert_after_symbol`, `rename_symbol`, `safe_delete`) against fresh-parsed SHA-256 `expected_hash` guards, scores every staged edit through a zero-clone `ShadowGraphOverlay` 4-gate quality delta (syntax, contract, orphans, complexity), commits atomically with 5-stage rollback + `GraphFileBackup`, and runs risk-tiered post-edit verification (`chronos verify --changed`) via a zero-shell runner with explicit `residual_unknowns`. |
+| **5. Progressive `chronos_explore` (#12) & Opt-In Hybrid LSP** | Supports `Class/*` wildcard outlines (with per-`impl` `NodeId` isolation in Rust), `include_body: false` signature outlines, `depth` child expansion, batch `queries[]`, inline `include_blast_radius`, and opt-in `LspSemanticAdapter` (`rust-analyzer`, `typescript-language-server`, `pyright`, `gopls`, `clangd`, `jdtls`). Delivers **-69% to -72% estimated tokens** and **3x–4x fewer round-trips** vs. grep+read in [`benchmarks/`](./benchmarks/README.md). |
+| **6. 7-Layer Read-Only SQL Sandbox & Sandboxed Rhai Engine (`chronos query`, `chronos eval`, `chronos repl`)** | `chronos_query_graph` and `chronos query` execute read-only SQL (`SELECT` / `WITH`) through a 7-layer SQLite sandbox (default-DENY authorizer, `SQLITE_LIMIT_*` caps, VM op & wall-clock interrupt). Embedded `rhai` (`Engine::new_raw()`, bounded at `50_000` ops, zero disk/network/shell I/O) exposes `sql(q)` under strict `ScriptProfile::ReadOnly` (MCP / `--readonly`) vs. `ScriptProfile::FullCli` profiles. |
+| **7. PR Diff Gate, SARIF & Offline HTML (`chronos diff` & `chronos export --html`)** | Single-pass PR impact analysis emits JSON, Markdown, OASIS SARIF (`CHRONOS001`–`006`), and zero-CDN `< 2 MB` interactive HTML reports from one full-workspace index pass, backed by the bundled Node 24 [`ptai-eng/chronos-action`](./action/README.md). |
 
 *(Release history and versioned binaries live on [GitHub Releases](https://github.com/ptai-eng/chronos-agent/releases).)*
 
@@ -146,7 +147,8 @@ See [`action/README.md`](./action/README.md) for inputs (`fail-on`, `min-cochang
 | :--- | :--- | :--- |
 | **Knowledge Graph &amp; SQLite Store** | `Petgraph` call/test topology, embedded single-file **SQLite WAL/FTS5** (`.chronos/graph.db`), 7-layer read-only SQL sandbox, BM25 + `Class/*` exploration, Git co-change mining | `chronos-core/src/graph/` |
 | **Streaming Indexer &amp; SCIP Overlay** | 5-stage `ignore` + `rayon` parallel indexer, `mtime`/`xxHash64` incremental deltas, repeatable SCIP protobuf ingest (`--scip`) with homonym pruning &amp; staleness checks | `chronos-core/src/{indexer,scip}/` |
-| **Fresh AST Editor &amp; Refactor** | Tree-sitter 7-language parsers (including dedicated TSX/JSX, CommonJS `require`/`exports`, FastAPI routes), `FreshParsedFile` trivia spans, `AtomicFileWriter`, `chronos_edit_symbol`, `chronos_refactor_symbol` | `chronos-core/src/ast/` |
+| **Fresh AST Editor, Patch Plans &amp; Refactor** | Tree-sitter 7-language parsers (including dedicated TSX/JSX, CommonJS `require`/`exports`, FastAPI routes), `FreshParsedFile` trivia spans, `AtomicFileWriter`, `chronos_edit_symbol`, `chronos_refactor_symbol`, transactional `ast/plan/` | `chronos-core/src/ast/` |
+| **Quality Delta Gate &amp; Post-Edit Verify** | Zero-clone `ShadowGraphOverlay` 4-gate delta evaluator (syntax, contract, orphans, complexity) and risk-tiered `chronos verify --changed` with zero-shell test execution &amp; explicit `residual_unknowns` | `chronos-core/src/{quality_gate,verify}/` |
 | **Sandboxed Rhai Script Engine** | `Engine::new_raw()` with `50_000` ops ceiling and `sql(q)` binding separating `ScriptProfile::ReadOnly` (MCP) from `ScriptProfile::FullCli` | `chronos-core/src/script/` |
 | **Contract Broker &amp; Blast Radius** | 300ms debounced watcher, signature fingerprinting, PageRank impact scoring, confidence intervals, 4-angle audit, surface tracer | `chronos-core/src/{contract,blast_radius}/` |
 | **Super-Mutant &amp; Telemetry** | Graph-selected sandbox mutation runner (`CHRONOS_MUTANT_ID`), offline `.cpuprofile`/OTLP hydrator, plus opt-in CDP V8 (`--features cdp`) and Linux eBPF (`--features ebpf`) | `chronos-core/src/{mutation,telemetry}/` |
@@ -190,9 +192,9 @@ Measured on Windows 11 x64 (16 vCPU) across 6 pinned real-world corpora in [`ben
 
 ---
 
-## 14 Canonical MCP Tools
+## 15 Canonical MCP Tools
 
-`chronos-mcp` speaks **MCP (2025-11-25 / 2024-11-05)** over stdio JSON-RPC 2.0, exposes **14 canonical tools** (plus compatibility aliases `chronos_replace_symbol_body`, `chronos_rename_symbol`, `chronos_safe_delete`), enforces `--readonly` guards, injects `_meta.contract_alerts`, and caps oversized replies cleanly via `max_answer_chars`:
+`chronos-mcp` speaks **MCP (2025-11-25 / 2024-11-05)** over stdio JSON-RPC 2.0, exposes **15 canonical tools** (plus compatibility aliases `chronos_replace_symbol_body`, `chronos_rename_symbol`, `chronos_safe_delete`), enforces `--readonly` guards, injects `_meta.contract_alerts`, and caps oversized replies cleanly via `max_answer_chars`:
 
 | # | Tool Name | Mode | Category | Description |
 | :---: | :--- | :---: | :--- | :--- |
@@ -210,6 +212,7 @@ Measured on Windows 11 x64 (16 vCPU) across 6 pinned real-world corpora in [`ben
 | 12 | `chronos_explore` | Read | **1-Call Context** | 1-call context engine supporting `Class/*` wildcards, `include_body: false`, `depth`, batch `queries[]`, inline `include_blast_radius`, and `ScriptProfile::ReadOnly` Rhai `script` (with `sql()`). |
 | 13 | `chronos_edit_symbol` | **Write** | **AST Editing** | Fresh-parse `replace_body`, `insert_before`, `insert_after` with trivia dedup, BOM/CRLF preservation, and 2-Stage gate (alias `chronos_replace_symbol_body`; disabled in `--readonly`). |
 | 14 | `chronos_refactor_symbol` | **Write / Preview** | **Refactoring** | Edge-verified `rename`, hardened `safe_delete`, and `preview_usages` (`verified_edits` vs. `candidate_sites`) with multi-file atomic rollback (aliases `chronos_rename_symbol`, `chronos_safe_delete`; `--readonly` permits `preview_usages` and `dry_run: true`). |
+| 15 | `chronos_apply_plan` | **Write / Preview** | **Patch Plans** | Transactional multi-file patch plan engine with fresh-parse `expected_hash` checks, 4-gate post-edit quality delta (`syntax`, `contract`, `orphans`, `complexity`), and 5-stage rollback (`--readonly` permits `dry_run: true`). |
 
 ### Supported AI Clients (`chronos init --client all --with-hooks`)
 
@@ -223,9 +226,9 @@ Measured on Windows 11 x64 (16 vCPU) across 6 pinned real-world corpora in [`ben
 Export AI SDK schemas directly for custom agent harnesses:
 
 ```bash
-chronos schema --format responses > openai.json  # OpenAI Responses API (14 tools, strict: true)
-chronos schema --format anthropic > claude.json  # Anthropic Messages API (14 tools, input_schema)
-chronos schema --format gemini > gemini.json     # Google Gemini / Vertex AI (14 tools, functionDeclarations)
+chronos schema --format responses > openai.json  # OpenAI Responses API (15 tools, strict: true)
+chronos schema --format anthropic > claude.json  # Anthropic Messages API (15 tools, input_schema)
+chronos schema --format gemini > gemini.json     # Google Gemini / Vertex AI (15 tools, functionDeclarations)
 ```
 
 ---
@@ -254,9 +257,11 @@ chronos index --scip rust.scip --scip ts.scip --json
 # 2. Surgical AST Symbol Edit (with 2-stage syntax & blast-radius gate)
 chronos edit charge --file src/billing.rs --op replace_body --code "pub fn charge(a: i32) -> i32 { a * 2 }" --dry-run
 
-# 3. Edge-Verified Multi-File Rename & Hardened Safe Delete
+# 3. Edge-Verified Multi-File Rename, Hardened Safe Delete & Transactional Patch Plans
 chronos rename compute_tax calculate_vat --file src/billing.rs --dry-run
 chronos delete legacy_helper --file src/cleanup.rs
+chronos apply-plan plan.json --dry-run --json
+chronos verify --changed --json
 
 # 4. Embedded Rhai 5D Scripting (One-Shot Eval & Interactive REPL)
 chronos eval "hotspots(5)" --readonly --json
@@ -301,7 +306,7 @@ cargo build --release --features ebpf         # Linux eBPF kernel/uprobe profile
 `CHRONOS-AGENT` runs locally inside your workspace with no outbound telemetry or cloud code uploads:
 
 - **Workspace Path Jailing & Symlink/Junction Defense:** Every read, index, edit, and refactor call canonicalizes paths via `WorkspaceSession::validate_workspace_path` and rejects paths escaping `workspace_root`. Storage lifecycle checks (`validate_chronos_dir`) refuse to follow or delete `.chronos` symlinks or Windows NTFS junctions (`FILE_ATTRIBUTE_REPARSE_POINT`).
-- **Strict `--readonly` Mode & `:memory:` SQLite Snapshot:** Passing `--readonly` to `chronos-mcp` (or mounting `/workspace:ro`) hides mutating tools (`chronos_edit_symbol`, `chronos_refactor_symbol`) from `tools/list`, suppresses all disk writes, and serves `chronos_query_graph` from an on-demand bounded `:memory:` SQLite snapshot when no `.chronos/graph.db` exists.
+- **Strict `--readonly` Mode & `:memory:` SQLite Snapshot:** Passing `--readonly` to `chronos-mcp` (or mounting `/workspace:ro`) hides mutating tools (`chronos_edit_symbol`, `chronos_refactor_symbol`, `chronos_apply_plan`) from `tools/list`, suppresses all disk writes, and serves `chronos_query_graph` from an on-demand bounded `:memory:` SQLite snapshot when no `.chronos/graph.db` exists.
 - **7-Layer Read-Only SQLite Sandbox:** Queries in `chronos_query_graph`, `chronos query`, and Rhai `sql()` pass a lexical single-statement gate, read-only connection & defensive `DbConfig` flags, a default-DENY SQLite authorizer, `stmt.readonly()` verification, hard `SQLITE_LIMIT_*` caps, a `5,000,000`-op / wall-clock `progress_handler` interrupt, and bounded async row/byte collection.
 - **Bounded SCIP Ingest & Isolated Rhai Sandbox:** `chronos index --scip` enforces regular-file checks, `<= 256 MiB` bounded protobuf reads, nesting/symbol caps, and path-traversal/NTFS-ADS rejection; `ScriptEngine` initializes `Engine::new_raw()` with zero filesystem/network/process APIs and a `50_000`-op ceiling (`ScriptProfile::ReadOnly` in MCP).
 - **Transactional Integrity & Provenance:** Disk writes use `AtomicFileWriter` (BOM/CRLF preservation + multi-file rollback), and extracted identifiers/snippets carry `_meta.provenance.untrusted_content`. Opt-in live profiling (`--features cdp`, `--features ebpf`) and sandboxed mutation tests only run when explicitly invoked. Full threat model details live in [`SECURITY.md`](./SECURITY.md).

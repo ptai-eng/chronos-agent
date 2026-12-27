@@ -18,11 +18,11 @@ mod commands;
     long_about = r#"CHRONOS gives AI coding agents runtime sensation:
 
   chronos diff --base main — PR blast-radius (Markdown, JSON, SARIF 2.1.0, HTML)
-  chronos export --html    — Self-contained offline architecture report (< 2 MB)
-  chronos audit <file>     — Full mutation score + blast-radius analysis
-  chronos glance <file>    — 30-second impact summary (Markdown)
-  chronos graph <file>     — Query 5D graph: hotspots, callers, tests
-  chronos mcp              — Print MCP server startup command (copy-paste)
+  chronos apply-plan <f>   — Atomic multi-file patch plan + 4-gate quality delta
+  chronos verify --changed — Risk-tiered test gate with coverage provenance
+  chronos audit / export   — Mutation + blast-radius audit / offline HTML (< 2 MB)
+  chronos glance / graph   — 30s impact summary / 5D graph queries & hotspots
+  chronos mcp              — Print MCP server startup command (15 tools)
 
 Designed for: Antigravity · Cursor · Codex · OpenCode · Claude · Cline · Windsurf · Continue · Zed"#
 )]
@@ -268,7 +268,7 @@ enum Commands {
         #[arg(long)]
         with_hooks: bool,
     },
-    /// Export all 14 CHRONOS tool schemas for OpenAI, Anthropic Claude, Google Gemini, or Codex TOML
+    /// Export all 15 CHRONOS tool schemas for OpenAI, Anthropic Claude, Google Gemini, or Codex TOML
     Schema {
         /// Output format: openai | responses | anthropic | gemini | codex-toml | mcp
         #[arg(short, long, default_value = "openai")]

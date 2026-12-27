@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="100%" height="100%" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">CHRONOS-AGENT — 5D Living Code Intelligence &amp; Symbolic Editing Architecture</title>
-  <desc id="arch-desc">Four-tier system schematic showing 7-Language Streaming Parallel Tree-sitter AST, Repeatable SCIP Ingest, Opt-In Hybrid LspSemanticAdapter, Cross-Boundary Route Stitching, Git Temporal Co-Change Coupling, and Runtime Telemetry feeding ChronosGraph + SQLite WAL/FTS5 GraphStore with a 7-Layer Read-Only SQL Sandbox and Sandboxed Rhai Engine, powering Fresh-Parse AST Editing, Edge-Verified Refactoring, Semantic Contract Broker, Super-Mutant Arena, and Blast-Radius Matrix exposed over 14 MCP Tools, 8-Client Multi-Agent Scaffolder, CLI, and VS Code HUD.</desc>
+  <desc id="arch-desc">Four-tier system schematic showing 7-Language Streaming Parallel Tree-sitter AST, Repeatable SCIP Ingest, Opt-In Hybrid LspSemanticAdapter, Cross-Boundary Route Stitching, Git Temporal Co-Change Coupling, and Runtime Telemetry feeding ChronosGraph + SQLite WAL/FTS5 GraphStore with a 7-Layer Read-Only SQL Sandbox and Sandboxed Rhai Engine, powering Fresh-Parse AST Editing, Transactional Patch Plans, 4-Gate Post-Edit Quality Delta, Edge-Verified Refactoring, Risk-Tiered Verify Runner, Semantic Contract Broker, Super-Mutant Arena, and Blast-Radius Matrix exposed over 15 MCP Tools, 8-Client Multi-Agent Scaffolder, CLI, and VS Code HUD.</desc>
   <defs>
     <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1" fill="rgba(45,49,66,0.08)"/>
@@ -96,7 +96,7 @@
   <rect x="212" y="336" width="56" height="14" rx="2" fill="none" stroke="rgba(45,49,66,0.4)" stroke-width="0.8"/>
   <text x="240" y="346" fill="#2d3142" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">PILLAR 2</text>
   <text x="328" y="364" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">Fresh AST Edit &amp; Edge Refactor</text>
-  <text x="328" y="384" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">2-Stage Gate • Safe Delete • Atomic Rollback</text>
+  <text x="328" y="384" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">Patch Plans • 4-Gate Delta • Atomic Rollback</text>
 
   <!-- Box 3B: Semantic Contract Broker & Super-Mutant -->
   <rect x="484" y="328" width="256" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
@@ -117,15 +117,15 @@
   <rect x="240" y="436" width="400" height="64" rx="6" fill="#ffffff" stroke="#2e5aa8" stroke-width="1.2"/>
   <rect x="252" y="443" width="56" height="13" rx="2" fill="rgba(46,90,168,0.1)" stroke="#2e5aa8" stroke-width="0.8"/>
   <text x="280" y="452.5" fill="#2e5aa8" font-size="8" font-weight="600" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">JSON-RPC</text>
-  <text x="440" y="473" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">chronos-mcp Server (14 Canonical MCP Tools)</text>
-  <text x="440" y="490" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">Explore • Edit • Refactor • Rhai • SQL • 24k Budget</text>
+  <text x="440" y="473" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">chronos-mcp Server (15 Canonical MCP Tools)</text>
+  <text x="440" y="490" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">Explore • Edit • Refactor • Patch Plans • SQL</text>
 
   <!-- Box 4B: CLI & VS Code Extension -->
   <rect x="670" y="436" width="370" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
   <rect x="682" y="443" width="44" height="13" rx="2" fill="none" stroke="rgba(45,49,66,0.4)" stroke-width="0.8"/>
   <text x="704" y="452.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">CLI/UI</text>
   <text x="855" y="473" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">chronos CLI &amp; VS Code HUD Extension</text>
-  <text x="855" y="490" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">index --scip • query • explore • edit • diff</text>
+  <text x="855" y="490" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">index • apply-plan • verify --changed • diff</text>
 
   <!-- Bottom Legend Strip -->
   <line x1="40" y1="516" x2="1080" y2="516" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>

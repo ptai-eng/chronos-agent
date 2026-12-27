@@ -13,7 +13,7 @@ const DEFAULT_REPO = 'ptai-eng/chronos-agent';
 function validateVersion(version) {
   if (typeof version !== 'string' || !VERSION_RE.test(version)) {
     throw new Error(
-      `Invalid version '${String(version)}'. Must match semantic tag format ^vX.Y.Z (e.g. v2.0.0).`
+      `Invalid version '${String(version)}'. Must match semantic tag format ^vX.Y.Z (e.g. v2.1.0).`
     );
   }
   return version;

@@ -4,9 +4,9 @@
 
 | Version | Supported | Security Audit Status |
 | :--- | :---: | :--- |
-| **`2.0.x`** | ✅ Yes | Active (Workspace Jailing, `--readonly`, 7-Layer SQLite SQL Sandbox, Bounded SCIP Ingest, Rhai `50_000`-op Sandbox & Provenance) |
-| **`1.10.x`** | ✅ Yes | Security fixes backported |
-| `< 1.10.0` | ❌ No | Upgrade to `>= 2.0.0` recommended |
+| **`2.1.x`** | ✅ Yes | Active (Workspace Jailing, `--readonly`, 7-Layer SQLite SQL Sandbox, Bounded SCIP Ingest, Atomic Patch Plans & 4-Gate Delta, Zero-Shell `verify`, Rhai `50_000`-op Sandbox & Provenance) |
+| **`2.0.x`** | ✅ Yes | Security fixes backported |
+| `< 2.0.0` | ❌ No | Upgrade to `>= 2.1.0` recommended |
 
 ---
 
@@ -17,10 +17,10 @@
 To protect autonomous coding agents (such as **OpenAI Codex CLI**, **ChatGPT Codex Cloud**, **Cursor**, **Claude Code**, and **Google Antigravity**) against malicious repositories, `CHRONOS-AGENT` enforces a **5-Layer Defense-in-Depth Architecture**:
 
 ### 1. Canonical Workspace Path Containment, Symlink / NTFS Junction Defense & `--readonly` Isolation
-- Every MCP tool that reads or writes files (`chronos_analyze_file`, `chronos_mutation_gate`, `chronos_get_snippet`, `chronos_hydrate_telemetry`, `chronos_generate_agents_md`) canonicalizes target paths and verifies containment inside `workspace_root` (`validate_path_within_workspace`).
+- Every MCP tool that reads or writes files (`chronos_analyze_file`, `chronos_mutation_gate`, `chronos_get_snippet`, `chronos_hydrate_telemetry`, `chronos_generate_agents_md`, `chronos_apply_plan`) canonicalizes target paths and verifies containment inside `workspace_root` (`validate_path_within_workspace`).
 - Any path containing parent-directory traversal (`..`), symlink escapes outside the workspace root, or unauthorized absolute paths is rejected before filesystem access occurs.
 - Before creating, opening, or cleaning `.chronos/` storage artifacts (`graph.db`), CHRONOS verifies `symlink_metadata` and Windows `FILE_ATTRIBUTE_REPARSE_POINT` (`0x0400`) via `validate_chronos_dir` and `is_symlink_or_reparse_point` in [`chronos-core/src/graph/store/migration.rs`](./chronos-core/src/graph/store/migration.rs). If `.chronos` is a symlink or NTFS junction, CHRONOS refuses to follow or delete the target and falls back safely to in-memory operation.
-- Under `--readonly` (or read-only `:ro` container mounts), `CHRONOS-AGENT` performs zero disk writes (disabling `FileWatcher` disk mutations, file eviction writes, and WAL writes) and serves `chronos_query_graph` from an on-demand bounded `:memory:` SQLite snapshot when no `.chronos/graph.db` is present.
+- Under `--readonly` (or read-only `:ro` container mounts), `CHRONOS-AGENT` performs zero disk writes (disabling `FileWatcher` disk mutations, file eviction writes, and WAL writes), hides write tools (`chronos_edit_symbol`, `chronos_refactor_symbol`, `chronos_apply_plan`) from `tools/list` while allowing `dry_run: true` previews, and serves `chronos_query_graph` from an on-demand bounded `:memory:` SQLite snapshot when no `.chronos/graph.db` is present.
 
 ### 2. 7-Layer Read-Only SQLite Sandbox (`validate_readonly_sql` & `execute_sandboxed_sql_*`)
 User- and agent-supplied SQL queries in `chronos_query_graph`, `chronos query`, and Rhai `sql()` pass through a 7-layer sandbox implemented in [`chronos-core/src/graph/store/sqlite_query.rs`](./chronos-core/src/graph/store/sqlite_query.rs):
@@ -40,6 +40,7 @@ User- and agent-supplied SQL queries in `chronos_query_graph`, `chronos query`, 
 ### 4. Ephemeral Sandbox & Watchdog Isolation for Mutation Testing
 - The **Super-Mutant Engine** ([`chronos-core/src/mutation/`](./chronos-core/src/mutation/)) never mutates working-tree source files in place.
 - All synthetic mutants are written inside an isolated temporary sandbox (`tempfile::TempDir`) and executed under a hard timeout watchdog (`WatchdogConfig`, default `5,000 ms` per mutant id via `CHRONOS_MUTANT_ID`) that terminates runaway infinite-loop mutants and cleans up temporary artifacts on drop.
+- Post-edit verification (`chronos verify --changed`, [`chronos-core/src/verify/runner.rs`](./chronos-core/src/verify/runner.rs)) invokes test binaries directly with a zero-shell runner (no shell interpolation), bounds CLI/stdin patch-plan reads (`chronos apply-plan`), and enforces 5-stage rollback + `expected_hash` checks in [`chronos-core/src/ast/plan/`](./chronos-core/src/ast/plan/).
 
 ### 5. Indirect Prompt-Injection Provenance Tagging (`_meta.provenance.untrusted_content`)
 - Identifier names, route literals, docstrings, SCIP labels, and code snippets extracted from external repositories are untrusted inputs that could contain adversarial prompt-injection payloads or BiDi control characters targeting LLM agents.

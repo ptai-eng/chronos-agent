@@ -2,6 +2,24 @@
 
 All notable changes to **CHRONOS-AGENT** are documented in this file.
 
+## [2.1.0] - 2026-12-27
+
+### Added
+- **Transactional Multi-File Patch Plans (`chronos-core/src/ast/plan/`, `chronos_apply_plan` #15, `chronos apply-plan`):** Added a 15th canonical MCP tool and thin CLI wrapper (supporting file and bounded stdin JSON input) that stages multi-file edits (`replace_symbol_body`, `insert_before_symbol`, `insert_after_symbol`, `rename_symbol`, `safe_delete`) against fresh-parsed SHA-256 `expected_hash` checks (shared `ast/plan/hash.rs` with `graph/query/search.rs`), validates staged edits with 5-stage rollback safety (`commit.rs`, `staging.rs`), and permits `dry_run: true` under `--readonly`.
+- **4-Gate Post-Edit Quality Delta Gate (`chronos-core/src/quality_gate/`):** Evaluates staged multi-file edits against a zero-clone `ShadowGraphOverlay` (`overlay.rs`, `overlay_resolve.rs`) across four gates — `syntax.rs`, `contract.rs`, `orphans.rs`, and `complexity.rs` — returning structured deltas before committing changes to disk.
+- **Risk-Tiered Post-Edit Verification (`chronos-core/src/verify/`, `chronos verify --changed`):** Added hardened Git diff scoping (`git_scope.rs`), graph-traced test selection (`selector.rs`), a zero-shell subprocess test runner (`runner.rs`), and epistemic reporting (`mod.rs`) covering all five verification outcomes (`passed`, `failed`, `partial_coverage`, `unverified`, `error`) with explicit `fallback_commands`, `residual_unknowns`, and `_meta.provenance.untrusted_content: true`.
+- **Recursive `ParamSpec` & JSON-Safe MCP Middleware (`chronos-core/src/registry/`, `chronos-mcp/src/tools/apply_plan.rs`):** Extended canonical schema definitions to recursive nested object-array parameters while keeping zero schema drift across MCP, OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Google Gemini exports (all 15 tools).
+
+### Fixed & Hardened
+- **Inbound Edge Preservation & 6-Item `GraphFileBackup` (`chronos-core/src/graph/resolver.rs`, `store/sqlite.rs`, `store/sqlite_codec.rs`, `session.rs`):** Preserved inbound graph edges during incremental re-indexing/editing and expanded atomic backup/rollback state to cover 6 persisted graph backup items.
+- **Windows Path, Symlink & Watcher Echo Suppression (`chronos-core/src/ast/atomic_writer.rs`, `session_paths.rs`, `ast/symbol_editor.rs`, `ast/edit/text_edit.rs`):** Hardened atomic writes and path canonicalization against Windows/symlink edge cases and suppressed file-watcher echo loops on tool-initiated writes.
+- **5 `contract/signature.rs` Bug Fixes & Complexity Calibration (`chronos-core/src/contract/`, `ast/edit/interface_guards.rs`, `ast/complexity.rs`):** Resolved five signature extraction/comparison bugs, split visibility checks into `interface_guards.rs`, and calibrated complexity heuristics.
+- **Verify Coverage Provenance (`chronos-core/src/verify/mod.rs`):** Ensured `unverified` and `partial_coverage` reports emit concise `residual_unknowns` entries whenever `unverified_symbols`, `unverified_files`, non-Tier-1 fallback selections, or `truncated` flags are active.
+
+### Changed
+- **ADR-005 Pre-Splits (`chronos-core/src/ast/edit/`, `chronos-core/src/ast/refactor/`):** Split monolithic `ast/edit.rs` and `ast/refactor.rs` into cohesive submodules under 800 LOC ahead of patch-plan and quality-gate integration.
+- **Surface Sync, CI & Packaging:** Bumped all 9 version-synced release surfaces (`Cargo.toml`, `npm/chronos-mcp/package.json`, `chronos-vscode/package.json`, `server.json`, `Dockerfile`, `action/action.yml`, `action/package.json`, `action/src/index.js`, `action/dist/index.js`) to `2.1.0`; refreshed agent templates, `README.md`, `assets/*.svg`, and `.github/workflows/ci.yml` (asserting 15 tools across all 4 SDK exports plus `chronos verify --range HEAD~1...HEAD --dry-run --json` provenance check). Direct publishing to **npm** and **VS Code Marketplace** remains paused.
+
 ## [2.0.0] - 2026-12-27
 
 ### BREAKING CHANGES

@@ -242,6 +242,8 @@ fn append_build_commands(out: &mut String, workspace: &Path) {
     out.push_str("- **Streaming Parallel Index & Optional SCIP Ingest (`chronos index`):** `chronos index` (add `--scip <index.scip>` for compiler-exact call edges)\n");
     out.push_str("- **Read-Only SQLite WAL/FTS5 Graph Query (`chronos query`):** `chronos query \"SELECT name, file, transitive_loop_depth FROM nodes WHERE transitive_loop_depth >= 2 ORDER BY transitive_loop_depth DESC LIMIT 20\"`\n");
     out.push_str("- **1-Call Subagent Context (`chronos explore`):** `chronos explore \"<query>\" --workspace .`\n");
+    out.push_str("- **Transactional Multi-File Patch Plan (`chronos apply-plan`):** `chronos apply-plan <plan.json> --json` (atomic staged edits + 4-gate post-edit quality delta)\n");
+    out.push_str("- **Risk-Tiered Post-Edit Verification (`chronos verify`):** `chronos verify --changed --json` (graph-traced test selection + zero-shell runner + `residual_unknowns`)\n");
     out.push_str("- **5D Git Diff Blast-Radius Gate (CI / Pre-PR):** `chronos diff --staged --json --ci`\n");
     out.push_str("- **Refresh Multi-Agent Context Files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`):** `chronos init --client all --with-hooks`\n\n");
 }
@@ -254,10 +256,10 @@ fn append_4_step_protocol(out: &mut String) {
         "2. **Pre-Edit Blast-Radius Check:** Before modifying any function listed in **High-Centrality Hubs** below, call `chronos_blast_radius` (`symbol_name`, `contract_breaking`) to inspect transitive callers, `verification_surfaces`, `structured_findings` (`failure_scenario`), 95% confidence bounds, and Git co-change partners.\n",
     );
     out.push_str(
-        "3. **Contract Broker & 4-Angle Review Gate:** After editing public signatures or routes, call `chronos_contract_status` and `chronos_analyze_file` (`detail: \"complete\"`) to drain breaking-change alerts and 4-angle review diagnostics (`Reuse`, `Efficiency`, `Simplification`, `Altitude`).\n",
+        "3. **Atomic Patch Plans, Contract Broker & 4-Angle Review Gate:** For multi-file edits, prefer `chronos_apply_plan` (`dry_run: true` preview then atomic apply with the 4-gate post-edit quality delta: syntax, contract, orphans, complexity). After editing public signatures or routes, call `chronos_contract_status` and `chronos_analyze_file` (`detail: \"complete\"`) to drain breaking-change alerts and 4-angle review diagnostics (`Reuse`, `Efficiency`, `Simplification`, `Altitude`).\n",
     );
     out.push_str(
-        "4. **Super-Mutant Verification Gate:** Before finalizing a PR on critical logic, run `chronos_mutation_gate` (`file_path`) to verify unit tests kill synthetic code mutants.\n\n",
+        "4. **Risk-Tiered Test & Super-Mutant Verification Gate:** Run `chronos verify --changed --json` for graph-traced test execution with explicit `residual_unknowns`, and before finalizing a PR on critical logic run `chronos_mutation_gate` (`file_path`) to verify unit tests kill synthetic code mutants.\n\n",
     );
 }
 

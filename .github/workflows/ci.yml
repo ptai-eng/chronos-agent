@@ -55,15 +55,44 @@ jobs:
       - name: Run full workspace unit & integration tests (${{ matrix.label }})
         run: cargo test --workspace ${{ matrix.cargo_flags }}
 
-      - name: Verify OpenAI Function Calling & Responses API Schema Export
+      - name: Verify OpenAI, Anthropic & Gemini Schema Export (15 tools)
         if: matrix.run_surface_checks
         run: |
+          set -euo pipefail
           cargo run --bin chronos -- schema --format openai > /tmp/openai_schema.json
           cargo run --bin chronos -- schema --format responses > /tmp/responses_schema.json
+          cargo run --bin chronos -- schema --format anthropic > /tmp/anthropic_schema.json
+          cargo run --bin chronos -- schema --format gemini > /tmp/gemini_schema.json
           cargo run --bin chronos -- agents-md --name chronos-agent > /tmp/AGENTS.generated.md
-          test -s /tmp/openai_schema.json
-          test -s /tmp/responses_schema.json
           test -s /tmp/AGENTS.generated.md
+          python3 - <<'PY'
+          import json
+
+          openai = json.load(open('/tmp/openai_schema.json', encoding='utf-8'))
+          responses = json.load(open('/tmp/responses_schema.json', encoding='utf-8'))
+          anthropic = json.load(open('/tmp/anthropic_schema.json', encoding='utf-8'))
+          gemini = json.load(open('/tmp/gemini_schema.json', encoding='utf-8'))
+          assert len(openai) == 15, f"openai expected 15, got {len(openai)}"
+          assert len(responses) == 15, f"responses expected 15, got {len(responses)}"
+          assert len(anthropic) == 15, f"anthropic expected 15, got {len(anthropic)}"
+          gem_decls = gemini[0]['functionDeclarations']
+          assert len(gem_decls) == 15, f"gemini expected 15, got {len(gem_decls)}"
+          print("Schema export parity OK: openai=15 responses=15 anthropic=15 gemini=15")
+          PY
+
+      - name: Verify chronos verify --dry-run provenance contract
+        if: matrix.run_surface_checks
+        run: |
+          set -euo pipefail
+          cargo run --bin chronos -- verify --range HEAD~1...HEAD --dry-run --json > /tmp/verify_dry_run.json
+          python3 - <<'PY'
+          import json
+
+          payload = json.load(open('/tmp/verify_dry_run.json', encoding='utf-8'))
+          prov = payload.get('_meta', {}).get('provenance', {})
+          assert prov.get('untrusted_content') is True, f"Expected untrusted_content=True, got {prov!r}"
+          print(f"verify --dry-run OK: status={payload.get('status')} source={prov.get('source')}")
+          PY
 
       - name: Validate OASIS SARIF 2.1.0 & <2MB Offline HTML Export
         if: matrix.run_surface_checks

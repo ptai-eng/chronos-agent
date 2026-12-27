@@ -515,7 +515,7 @@ pub fn run_hook(event: String, client: String) -> Result<()> {
     let ev = event.trim().to_ascii_lowercase();
     let cl = client.trim().to_ascii_lowercase();
     let msg = format!(
-        "CHRONOS-AGENT v{} 5D Code Intelligence active (14 MCP tools). Use chronos_explore for 1-call context and chronos_blast_radius before editing shared hubs.",
+        "CHRONOS-AGENT v{} 5D Code Intelligence active (15 MCP tools). Use chronos_explore for 1-call context and chronos_blast_radius before editing shared hubs.",
         env!("CARGO_PKG_VERSION")
     );
     if ev == "session-start" || ev == "sessionstart" {

@@ -182,7 +182,7 @@ function invokeChronosDiff({
 
 async function run(deps = {}) {
   const env = deps.env || process.env;
-  const version = validateVersion(getInput('version', env) || 'v2.0.0');
+  const version = validateVersion(getInput('version', env) || 'v2.1.0');
   const failOn = validateFailOn(getInput('fail-on', env) || 'none');
   const minCochange = validateMinCochange(getInput('min-cochange', env) || '60');
   const wantSarif = parseBool(getInput('upload-sarif', env), true);

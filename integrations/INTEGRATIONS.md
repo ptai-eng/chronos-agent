@@ -154,13 +154,19 @@ chronos index --workspace . --scip packages/api/index.scip --scip packages/web/i
 
 # Query .chronos/graph.db through the 7-layer read-only SQL sandbox:
 chronos query "SELECT name, file, fan_in FROM nodes WHERE kind = 'Function' ORDER BY fan_in DESC LIMIT 10"
+
+# Apply a transactional multi-file patch plan with 4-gate post-edit quality delta:
+chronos apply-plan plan.json --dry-run --json
+
+# Run risk-tiered post-edit verification with zero-shell test execution:
+chronos verify --changed --json
 ```
 
 ---
 
 ## 8. Multi-Provider AI SDK Schema Exporter (`chronos schema`)
 
-Building a custom agent with the **OpenAI Agents SDK**, **Anthropic Claude SDK**, or **Google Gemini / Vertex AI SDK**? Export all 14 canonical CHRONOS tools in your provider's exact JSON schema format:
+Building a custom agent with the **OpenAI Agents SDK**, **Anthropic Claude SDK**, or **Google Gemini / Vertex AI SDK**? Export all 15 canonical CHRONOS tools in your provider's exact JSON schema format:
 
 ```bash
 # OpenAI Responses API (strict: true):
@@ -187,7 +193,7 @@ chronos schema --format mcp > mcp_tools.json
 # 1. Initialize handshake
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"rootPath":"."}}' | chronos-mcp
 
-# 2. List all 14 registered MCP tools
+# 2. List all 15 registered MCP tools
 echo '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' | chronos-mcp
 
 # 3. Synthesize Antigravity / Claude / Codex rules via MCP
