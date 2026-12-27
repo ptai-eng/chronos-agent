@@ -8,4 +8,5 @@ pub mod index;
 pub mod lsp_hydrate;
 pub mod mcp_info;
 pub mod status;
+pub mod verify;
 pub mod workspace_ops;

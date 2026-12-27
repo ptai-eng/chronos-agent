@@ -382,6 +382,8 @@ enum Commands {
         #[arg(long)]
         readonly: bool,
     },
+    /// Run targeted epistemic verification on changed symbols via graph-traced tests
+    Verify(Box<commands::verify::VerifyArgs>),
     /// Zero-latency (<20ms), fail-open lifecycle hook handler
     Hook {
         /// Hook event name: session-start | post-edit
@@ -409,6 +411,7 @@ enum Commands {
     },
 }
 
+#[inline(never)]
 fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -416,7 +419,24 @@ fn run_async<F: std::future::Future<Output = Result<()>>>(fut: F) -> Result<()> 
     rt.block_on(Box::pin(fut))
 }
 
+#[inline(never)]
+fn run_async_i32<F: std::future::Future<Output = Result<i32>>>(fut: F) -> Result<i32> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(Box::pin(fut))
+}
+
 fn main() -> Result<()> {
+    std::thread::Builder::new()
+        .name("chronos-main".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(real_main)?
+        .join()
+        .map_err(|_| anyhow::anyhow!("chronos main thread panicked"))?
+}
+
+fn real_main() -> Result<()> {
     let cli = Cli::parse();
 
     let log_level = if cli.verbose { Level::DEBUG } else { Level::WARN };
@@ -424,8 +444,12 @@ fn main() -> Result<()> {
     tracing::subscriber::set_global_default(subscriber)?;
 
     let workspace = chronos_core::session::normalize_workspace_root(&cli.workspace);
+    dispatch_command(cli.command, workspace)
+}
 
-    match cli.command {
+#[inline(never)]
+fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
+    match command {
         Commands::Audit { file, strict, test_cmd } => {
             run_async(commands::audit::run(workspace, file, strict, test_cmd))
         }
@@ -498,6 +522,16 @@ fn main() -> Result<()> {
         Commands::Glance { file, symbol } => run_async(commands::glance::run(workspace, file, symbol)),
         Commands::Graph { files, query, symbol } => {
             run_async(commands::graph::run(workspace, files, query, symbol))
+        }
+        Commands::Verify(args) => {
+            match run_async_i32(Box::pin(commands::verify::run(workspace, *args))) {
+                Ok(0) => Ok(()),
+                Ok(code) => std::process::exit(code),
+                Err(e) => {
+                    eprintln!("❌ {e}");
+                    std::process::exit(2);
+                }
+            }
         }
         Commands::Mcp { client } => commands::mcp_info::run(client),
         Commands::Status { watch } => run_async(commands::status::run(workspace, watch)),

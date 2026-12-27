@@ -32,12 +32,14 @@ pub mod graph;
 pub mod indexer;
 pub mod lsp;
 pub mod mutation;
+pub mod quality_gate;
 pub mod registry;
 #[cfg(feature = "scip")]
 pub mod scip;
 pub mod script;
 pub mod session;
 pub mod telemetry;
+pub mod verify;
 
 // Re-export primary types for convenience
 pub use graph::{ChronosGraph, EdgeKind, NodeId, NodeKind};
