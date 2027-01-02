@@ -1,7 +1,7 @@
 //! # OASIS SARIF 2.1.0 Exporter for `chronos diff`
 //!
 //! Produces deterministic, GitHub Code Scanning-compatible SARIF 2.1.0 reports
-//! covering rules `CHRONOS001`–`CHRONOS006` with:
+//! covering rules `CHRONOS001`–`CHRONOS009` with:
 //! - POSIX `%SRCROOT%`-relative, RFC3986 percent-encoded artifact URIs
 //! - Line-shift-invariant dual-seed `xxh64` `partialFingerprints["chronos/v1"]`
 //! - Hard safety caps (`<= 5,000` results AND `< 9.5 MB` serialized payload)
@@ -111,6 +111,42 @@ const RULES: &[RuleMeta] = &[
         full_description: "The modified symbol has elevated branching complexity (cyclomatic complexity >= 5), increasing regression risk.",
         help_text: "Extract cohesive helper functions or early guard clauses to reduce branching depth.",
         tags: &["maintainability", "complexity", "chronos"],
+    },
+    RuleMeta {
+        index: 6,
+        id: "CHRONOS007",
+        name: "LayerBoundary",
+        default_level: "error",
+        precision: "high",
+        problem_severity: "error",
+        short_description: "Architecture layer boundary violation in chronos.toml",
+        full_description: "A direct or transitive Imports/Calls edge crosses a disallowed architecture layer boundary configured in chronos.toml.",
+        help_text: "Route dependencies through allowed abstraction layers or update layer rules in chronos.toml if the boundary intentionally changed.",
+        tags: &["architecture", "layer-boundary", "policy", "chronos"],
+    },
+    RuleMeta {
+        index: 7,
+        id: "CHRONOS008",
+        name: "ForbiddenImport",
+        default_level: "error",
+        precision: "high",
+        problem_severity: "error",
+        short_description: "Forbidden import or dependency configured in chronos.toml",
+        full_description: "A module imports a package, symbol, or workspace path explicitly denied by [[forbidden_imports]] in chronos.toml.",
+        help_text: "Remove the disallowed import, replace it with an approved adapter, or add a scoped carve-out in chronos.toml.",
+        tags: &["architecture", "security", "forbidden-import", "policy", "chronos"],
+    },
+    RuleMeta {
+        index: 8,
+        id: "CHRONOS009",
+        name: "PolicyThreshold",
+        default_level: "warning",
+        precision: "high",
+        problem_severity: "warning",
+        short_description: "Architecture metric or coverage threshold breached in chronos.toml",
+        full_description: "A file or symbol exceeded a configured complexity, coupling, loop depth, LOC, or freshness-verified coverage threshold in chronos.toml.",
+        help_text: "Refactor to lower coupling/complexity, split oversized files, or add runtime tests to raise freshness-verified line coverage.",
+        tags: &["maintainability", "quality", "policy", "chronos"],
     },
 ];
 
@@ -330,6 +366,15 @@ fn build_result(ws_root: &Path, finding: &DiffFinding) -> SarifResult {
         compute_chronos_fingerprint(&finding.rule_id, &uri, &finding.symbol, &finding.target),
     );
 
+    let mut props = json!({
+        "symbol": finding.symbol,
+        "score": (finding.score * 1000.0).round() / 1000.0,
+        "failureScenario": finding.failure_scenario,
+    });
+    if let (Some(cov), Some(obj)) = (finding.line_coverage_pct, props.as_object_mut()) {
+        obj.insert("lineCoveragePct".to_string(), json!((cov * 10.0).round() / 10.0));
+    }
+
     SarifResult {
         rule_id: rule.id.to_string(),
         rule_index: rule.index,
@@ -350,11 +395,7 @@ fn build_result(ws_root: &Path, finding: &DiffFinding) -> SarifResult {
         }],
         related_locations,
         partial_fingerprints,
-        properties: Some(json!({
-            "symbol": finding.symbol,
-            "score": (finding.score * 1000.0).round() / 1000.0,
-            "failureScenario": finding.failure_scenario,
-        })),
+        properties: Some(props),
     }
 }
 

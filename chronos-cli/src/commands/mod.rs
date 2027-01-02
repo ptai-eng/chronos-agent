@@ -1,6 +1,9 @@
 pub mod apply_plan;
 pub mod audit;
+pub mod check;
+pub mod coverage;
 pub mod diff_audit;
+mod diff_audit_policy;
 pub mod export;
 pub mod git_diff;
 pub mod glance;

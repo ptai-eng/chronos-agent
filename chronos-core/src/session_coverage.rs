@@ -6,7 +6,8 @@ use std::path::Path;
 use tracing::warn;
 
 use crate::coverage::{
-    hydrate_graph_coverage, parse_coverage_file, CoverageFormat, CoverageHydrationReport,
+    hydrate_graph_coverage, parse_coverage_file, parse_coverage_str, CoverageFormat,
+    CoverageHydrationReport, ParsedCoverageFile,
 };
 use crate::graph::store::{build_file_hash_record, FileHashRecord, GraphPersistBatch};
 use crate::session::WorkspaceSession;
@@ -23,7 +24,27 @@ impl WorkspaceSession {
         strip_prefix: Option<&str>,
     ) -> Result<CoverageHydrationReport> {
         let (detected_format, parsed_files) = parse_coverage_file(path, format)?;
+        Ok(self.apply_parsed_coverage(detected_format, &parsed_files, strip_prefix))
+    }
 
+    /// Parse inline coverage report text (`lcov`, `llvm-cov`, `cobertura`, `istanbul`) and
+    /// hydrate the graph and writable SQLite `v4` store identically to `hydrate_coverage`.
+    pub fn hydrate_coverage_str(
+        &mut self,
+        content: &str,
+        format: Option<CoverageFormat>,
+        strip_prefix: Option<&str>,
+    ) -> Result<CoverageHydrationReport> {
+        let (detected_format, parsed_files) = parse_coverage_str(content, format)?;
+        Ok(self.apply_parsed_coverage(detected_format, &parsed_files, strip_prefix))
+    }
+
+    fn apply_parsed_coverage(
+        &mut self,
+        detected_format: CoverageFormat,
+        parsed_files: &[ParsedCoverageFile],
+        strip_prefix: Option<&str>,
+    ) -> CoverageHydrationReport {
         let mut indexed_hashes: HashMap<String, String> = HashMap::new();
         for (abs_path, hash) in &self.last_indexed_hashes {
             let rel = self.graph.normalize_file_path(abs_path);
@@ -48,7 +69,7 @@ impl WorkspaceSession {
             &mut self.graph,
             &self.workspace_root,
             detected_format,
-            &parsed_files,
+            parsed_files,
             &indexed_hashes,
             strip_prefix,
         );
@@ -60,7 +81,7 @@ impl WorkspaceSession {
                 "Running in --readonly mode: coverage hydrated in-memory only and not persisted to .chronos/graph.db"
                     .to_string(),
             );
-            return Ok(report);
+            return report;
         }
 
         if let Some(ref store) = self.store {
@@ -104,6 +125,6 @@ impl WorkspaceSession {
             );
         }
 
-        Ok(report)
+        report
     }
 }

@@ -3,10 +3,14 @@
 //! Shared canonical data model for single-pass multi-output `chronos diff`
 //! (Markdown, JSON, Text, SARIF 2.1.0, and single-file static HTML).
 
+use crate::blast_radius::diff_report_policy::{
+    format_line_coverage_cell, format_policy_markdown, format_policy_text,
+};
 use crate::blast_radius::impact_matrix::{
     AffectedNode, CoverageReport, RiskZone, StructuredFinding,
 };
 use crate::graph::query::VerificationSurface;
+use crate::policy::PolicyViolation;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -103,6 +107,8 @@ pub struct ChangedSymbolRecord {
     pub transitive_loop_depth: u32,
     pub linear_scan_in_loop: u32,
     pub alloc_in_loop: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_coverage_pct: Option<f32>,
 }
 
 /// Concrete public signature or API route breaking change detected via `ModuleSignature`.
@@ -127,7 +133,7 @@ pub struct MissingCoChangePartner {
     pub shared_commits: usize,
 }
 
-/// Normalized rule finding (`CHRONOS001`–`CHRONOS006`) shared by Markdown, SARIF, and HTML.
+/// Normalized rule finding (`CHRONOS001`–`CHRONOS009`) shared by Markdown, SARIF, and HTML.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiffFinding {
     pub rule_id: String,
@@ -147,6 +153,8 @@ pub struct DiffFinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related_message: Option<String>,
     pub score: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_coverage_pct: Option<f32>,
 }
 
 /// Top-level risk summary and CI gate verdict for a PR diff.
@@ -184,6 +192,8 @@ pub struct DiffExportPayload {
     pub verification_surfaces: Vec<VerificationSurface>,
     pub structured_findings: Vec<StructuredFinding>,
     pub findings: Vec<DiffFinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub policy_violations: Vec<PolicyViolation>,
     pub coverage: CoverageReport,
     pub residual_unknowns: Vec<String>,
     pub summary: DiffRiskSummary,
@@ -265,6 +275,7 @@ pub fn build_diff_findings(
             related_line: None,
             related_message: None,
             score: 0.95,
+            line_coverage_pct: None,
         });
     }
 
@@ -316,6 +327,7 @@ pub fn build_diff_findings(
                     related_line: None,
                     related_message: None,
                     score: sym.impact_score,
+                    line_coverage_pct: sym.line_coverage_pct,
                 });
             }
         }
@@ -349,50 +361,38 @@ pub fn build_diff_findings(
                     related_line: None,
                     related_message: None,
                     score: 0.65,
+                    line_coverage_pct: sym.line_coverage_pct,
                 });
             }
         }
 
-        // CHRONOS005: UntestedHighImpact
-        let has_tests = !sym.recommended_tests.is_empty() || !test_surface_names.is_empty();
-        if !has_tests
-            && sym.change_type != DiffChangeType::Deleted
-            && (sym.direct_callers > 0
-                || matches!(sym.risk_level.as_str(), "HIGH" | "CRITICAL")
-                || sym.cyclomatic_complexity >= 3)
+        // CHRONOS005: UntestedHighImpact (honors freshness-verified coverage; None is never 0%)
+        let has_static_tests = !sym.recommended_tests.is_empty() || !test_surface_names.is_empty();
+        let (is_untested, cov_target, cov_msg) = match sym.line_coverage_pct {
+            Some(pct) if pct > 0.0 => (false, "", String::new()),
+            Some(_) => (true, "zero_line_coverage", format!(
+                "`{}` has 0% freshness-verified line coverage ({} direct caller(s), cyclomatic complexity {}).",
+                sym.symbol, sym.direct_callers, sym.cyclomatic_complexity
+            )),
+            None => (!has_static_tests, "no_covering_tests", format!(
+                "`{}` has {} direct caller(s) and cyclomatic complexity {} with 0 traced TestCase edges.",
+                sym.symbol, sym.direct_callers, sym.cyclomatic_complexity
+            )),
+        };
+        if is_untested && sym.change_type != DiffChangeType::Deleted
+            && (sym.direct_callers > 0 || matches!(sym.risk_level.as_str(), "HIGH" | "CRITICAL") || sym.cyclomatic_complexity >= 3)
         {
-            let sev = if matches!(sym.risk_level.as_str(), "HIGH" | "CRITICAL") {
-                "warning"
-            } else {
-                "note"
-            };
-            let key = (
-                "CHRONOS005".to_string(),
-                sym.file.clone(),
-                sym.symbol.clone(),
-                "untested".to_string(),
-            );
+            let sev = if matches!(sym.risk_level.as_str(), "HIGH" | "CRITICAL") { "warning" } else { "note" };
+            let key = ("CHRONOS005".to_string(), sym.file.clone(), sym.symbol.clone(), "untested".to_string());
             if seen.insert(key) {
                 findings.push(DiffFinding {
-                    rule_id: "CHRONOS005".to_string(),
-                    severity: sev.to_string(),
-                    file: sym.file.clone(),
-                    line,
-                    symbol: sym.symbol.clone(),
-                    target: "no_covering_tests".to_string(),
+                    rule_id: "CHRONOS005".to_string(), severity: sev.to_string(), file: sym.file.clone(), line,
+                    symbol: sym.symbol.clone(), target: cov_target.to_string(),
                     short_summary: format!("No covering tests traced for '{}'", sym.symbol),
-                    message: format!(
-                        "`{}` has {} direct caller(s) and cyclomatic complexity {} with 0 traced TestCase edges.",
-                        sym.symbol, sym.direct_callers, sym.cyclomatic_complexity
-                    ),
-                    failure_scenario: format!(
-                        "Behavioral changes in `{}` will not be caught by existing traced unit tests before reaching callers.",
-                        sym.symbol
-                    ),
-                    related_file: None,
-                    related_line: None,
-                    related_message: None,
-                    score: sym.impact_score.max(0.35),
+                    message: cov_msg,
+                    failure_scenario: format!("Behavioral changes in `{}` will not be caught by existing traced unit tests before reaching callers.", sym.symbol),
+                    related_file: None, related_line: None, related_message: None,
+                    score: sym.impact_score.max(0.35), line_coverage_pct: sym.line_coverage_pct,
                 });
             }
         }
@@ -426,6 +426,7 @@ pub fn build_diff_findings(
                     related_line: None,
                     related_message: None,
                     score: 0.30,
+                    line_coverage_pct: sym.line_coverage_pct,
                 });
             }
         }
@@ -465,6 +466,7 @@ pub fn build_diff_findings(
                 cc.confidence_pct, cc.shared_commits
             )),
             score: (cc.confidence_pct as f32 / 100.0).clamp(0.40, 0.85),
+            line_coverage_pct: None,
         });
     }
 
@@ -542,16 +544,14 @@ impl DiffExportPayload {
         ));
         for sym in self.changed_symbols.iter().take(15) {
             out.push_str(&format!(
-                "  - [{}] {}:{} `{}` (direct={}, transitive={}, break={})\n",
-                sym.risk_level,
-                sym.file,
-                sym.start_line,
-                sym.symbol,
-                sym.direct_callers,
-                sym.transitive_callers,
-                sym.contract_breaking,
+                "  - [{}] {}:{} `{}` (direct={}, transitive={}, cov={}, break={})\n",
+                sym.risk_level, sym.file, sym.start_line, sym.symbol,
+                sym.direct_callers, sym.transitive_callers,
+                format_line_coverage_cell(sym), sym.contract_breaking,
             ));
         }
+        let policy_txt = format_policy_text(&self.policy_violations);
+        if !policy_txt.is_empty() { out.push_str(&policy_txt); }
         if self.summary.gate_blocked {
             out.push_str(&format!(
                 "CI GATE: BLOCKED (threshold: --fail-on {})\n",
@@ -597,41 +597,25 @@ impl DiffExportPayload {
             self.coverage.unresolved_calls,
         ));
 
-        if self.changed_symbols.is_empty() && self.contract_breaks.is_empty() && self.missing_co_changes.is_empty() {
-            out.push_str("✅ No trackable symbol, contract, or co-change risks detected in this diff.\n");
+        if self.changed_symbols.is_empty() && self.contract_breaks.is_empty() && self.missing_co_changes.is_empty() && self.policy_violations.is_empty() {
+            out.push_str("✅ No trackable symbol, contract, policy, or co-change risks detected in this diff.\n");
         }
-
         if !self.changed_symbols.is_empty() {
-            out.push_str("### Changed Symbols\n\n");
-            out.push_str("| Symbol | File | Risk | Callers (Direct/Transitive) | Contract |\n");
-            out.push_str("|--------|------|------|-----------------------------|----------|\n");
-            for s in self.changed_symbols.iter().take(10) {
-                let s_icon = risk_icon(&s.risk_level);
+            out.push_str("### Changed Symbols\n\n| Symbol | File | Risk | Callers (Direct/Transitive) | Cov | Contract |\n|--------|------|------|-----------------------------|-----|----------|\n");
+            let write_row = |buf: &mut String, s: &ChangedSymbolRecord| {
                 let cb = if s.contract_breaking { "⚠️ BREAKING" } else { "ok" };
-                out.push_str(&format!(
-                    "| `{}` | `{}:{}` | {} {} | {}/{} | {} |\n",
-                    s.symbol, s.file, s.start_line, s_icon, s.risk_level, s.direct_callers, s.transitive_callers, cb
-                ));
-            }
+                buf.push_str(&format!("| `{}` | `{}:{}` | {} {} | {}/{} | {} | {} |\n", s.symbol, s.file, s.start_line, risk_icon(&s.risk_level), s.risk_level, s.direct_callers, s.transitive_callers, format_line_coverage_cell(s), cb));
+            };
+            for s in self.changed_symbols.iter().take(10) { write_row(&mut out, s); }
             if self.changed_symbols.len() > 10 {
-                out.push_str(&format!(
-                    "\n<details>\n<summary>Show {} additional changed symbol(s)</summary>\n\n",
-                    self.changed_symbols.len() - 10
-                ));
-                out.push_str("| Symbol | File | Risk | Callers (Direct/Transitive) | Contract |\n");
-                out.push_str("|--------|------|------|-----------------------------|----------|\n");
-                for s in self.changed_symbols.iter().skip(10) {
-                    let s_icon = risk_icon(&s.risk_level);
-                    let cb = if s.contract_breaking { "⚠️ BREAKING" } else { "ok" };
-                    out.push_str(&format!(
-                        "| `{}` | `{}:{}` | {} {} | {}/{} | {} |\n",
-                        s.symbol, s.file, s.start_line, s_icon, s.risk_level, s.direct_callers, s.transitive_callers, cb
-                    ));
-                }
+                out.push_str(&format!("\n<details>\n<summary>Show {} additional changed symbol(s)</summary>\n\n| Symbol | File | Risk | Callers (Direct/Transitive) | Cov | Contract |\n|--------|------|------|-----------------------------|-----|----------|\n", self.changed_symbols.len() - 10));
+                for s in self.changed_symbols.iter().skip(10) { write_row(&mut out, s); }
                 out.push_str("\n</details>\n");
             }
             out.push('\n');
         }
+        let policy_md = format_policy_markdown(&self.policy_violations);
+        if !policy_md.is_empty() { out.push_str(&policy_md); }
 
         if !self.contract_breaks.is_empty() {
             out.push_str("### Contract Breaks (`CHRONOS001`)\n\n");
@@ -745,6 +729,7 @@ mod tests {
                 transitive_loop_depth: 1,
                 linear_scan_in_loop: 0,
                 alloc_in_loop: 0,
+                line_coverage_pct: None,
             }],
             affected_nodes: vec![],
             affected_routes: vec![],
@@ -753,6 +738,7 @@ mod tests {
             verification_surfaces: vec![],
             structured_findings: vec![],
             findings: vec![],
+            policy_violations: vec![],
             coverage: CoverageReport::default(),
             residual_unknowns: vec![],
             summary: DiffRiskSummary {

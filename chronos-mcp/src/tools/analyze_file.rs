@@ -5,9 +5,62 @@
 
 use crate::protocol::CallToolResult;
 use crate::state::SharedState;
+use chronos_core::blast_radius::diff_report_policy::format_edge_path;
 use chronos_core::graph::query::GraphQueryEngine;
+use chronos_core::policy::{evaluate_policy_for_file, load_policy};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn render_policy_section(
+    workspace_root: &Path,
+    graph: &chronos_core::ChronosGraph,
+    file_path: &str,
+) -> String {
+    let loaded = match load_policy(workspace_root, None) {
+        Ok(p) if p.policy_loaded => p,
+        Ok(_) => return String::new(),
+        Err(e) => {
+            return format!(
+                "\n\n## Architecture Policy Violations\n  - **[CONFIG_ERROR]** Failed to load `chronos.toml`: {e}"
+            );
+        }
+    };
+    let rel_path = graph.normalize_file_path(Path::new(file_path));
+    let policy_report = match evaluate_policy_for_file(graph, &loaded, &rel_path) {
+        Ok(r) => r,
+        Err(e) => {
+            return format!(
+                "\n\n## Architecture Policy Violations\n  - **[POLICY_ERROR]** {e}"
+            );
+        }
+    };
+    if policy_report.violations.is_empty() && policy_report.residual_unknowns.is_empty() {
+        return String::new();
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for v in policy_report.violations.iter().take(12) {
+        let loc = match v.line {
+            Some(ln) => format!("{}:{ln}", v.file),
+            None => v.file.clone(),
+        };
+        let path_suffix = v
+            .edge_path
+            .as_ref()
+            .map(|ep| format!(" — `{}`", format_edge_path(ep)))
+            .unwrap_or_default();
+        lines.push(format!(
+            "  - **[{}|{}]** `{}` (`{loc}`) — {}{path_suffix}",
+            v.severity.as_str().to_uppercase(),
+            v.sarif_rule_id,
+            v.rule_id,
+            v.message,
+        ));
+    }
+    for u in policy_report.residual_unknowns.iter().take(6) {
+        lines.push(format!("  - **[RESIDUAL_UNKNOWN]** {u}"));
+    }
+    format!("\n\n## Architecture Policy Violations\n{}", lines.join("\n"))
+}
 
 pub async fn handle_analyze_file(state: SharedState, params: Option<Value>) -> CallToolResult {
     let file_path = match params.as_ref()
@@ -19,7 +72,7 @@ pub async fn handle_analyze_file(state: SharedState, params: Option<Value>) -> C
         None => return CallToolResult::error("Missing required parameter: file_path"),
     };
 
-    let (idx_report, report, four_angles) = {
+    let (idx_report, report, four_angles, policy_section) = {
         let mut st = state.write().await;
         let idx_report = match st.session.index_file(&PathBuf::from(&file_path)).await {
             Ok(r) => r,
@@ -27,7 +80,8 @@ pub async fn handle_analyze_file(state: SharedState, params: Option<Value>) -> C
         };
         let report = st.graph.status_report();
         let four_angles = GraphQueryEngine::new(&st.graph).audit_file_four_angles(&file_path);
-        (idx_report, report, four_angles)
+        let policy_section = render_policy_section(&st.workspace_root, &st.graph, &file_path);
+        (idx_report, report, four_angles, policy_section)
     };
 
     let fn_count = idx_report.functions;
@@ -76,7 +130,7 @@ pub async fn handle_analyze_file(state: SharedState, params: Option<Value>) -> C
   - Hydrated: {}/{} nodes
 
 **4-Angle Code Review Audit (`Reuse | Efficiency | Simplification | Altitude`):**
-{four_angle_section}
+{four_angle_section}{policy_section}
 
 **Provenance & Coverage (`_meta`):**
   - `_meta.provenance.untrusted_content`: `true` (parsed from external source AST)
@@ -98,4 +152,70 @@ Next steps:
         report.total_nodes,
         report.total_edges > 0,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::new_shared_state_with_options;
+    use serde_json::json;
+
+    struct TempWorkspace(PathBuf);
+    impl TempWorkspace {
+        fn new(suffix: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("chronos_mcp_pol_{suffix}_{nanos}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_analyze_file_appends_policy_violations_when_configured() {
+        let dir = TempWorkspace::new("analyze");
+        let src = dir.0.join("src/ui");
+        std::fs::create_dir_all(&src).unwrap();
+        let target = src.join("bad.ts");
+        std::fs::write(
+            &target,
+            "import { query } from 'forbidden-db';\nexport function render() { return query(); }\n",
+        )
+        .unwrap();
+
+        let state = new_shared_state_with_options(dir.0.clone(), false);
+        let res_clean = handle_analyze_file(
+            state.clone(),
+            Some(json!({ "file_path": "src/ui/bad.ts" })),
+        )
+        .await;
+        assert_ne!(res_clean.is_error, Some(true));
+        assert!(
+            !res_clean.content[0].text.contains("## Architecture Policy Violations"),
+            "No section should appear without chronos.toml"
+        );
+
+        std::fs::write(
+            dir.0.join("chronos.toml"),
+            "schema_version = 1\n\n[[forbidden_imports]]\nid = \"no-db\"\nfrom = [\"src/ui/**\"]\ndeny = [\"forbidden-db\"]\n",
+        )
+        .unwrap();
+        let res_pol = handle_analyze_file(
+            state,
+            Some(json!({ "file_path": "src/ui/bad.ts" })),
+        )
+        .await;
+        assert_ne!(res_pol.is_error, Some(true));
+        let txt = &res_pol.content[0].text;
+        assert!(txt.contains("## Architecture Policy Violations"), "{txt}");
+        assert!(txt.contains("CHRONOS008"), "{txt}");
+        assert!(txt.contains("no-db"), "{txt}");
+    }
 }

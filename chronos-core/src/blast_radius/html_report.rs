@@ -599,7 +599,10 @@ pub fn generate_diff_html_with_budget(
                 strip_bidi_controls(&s.symbol),
                 format!("{}:{}", strip_bidi_controls(&s.file), s.start_line.max(1)),
                 format!("{} / {}", s.direct_callers, s.transitive_callers),
-                format!("{:.0}%", s.impact_score * 100.0),
+                match s.line_coverage_pct {
+                    Some(cov) => format!("{:.0}% (cov {:.0}%)", s.impact_score * 100.0, cov),
+                    None => format!("{:.0}%", s.impact_score * 100.0),
+                },
                 if s.contract_breaking { "YES".into() } else { "no".into() },
             ],
         })
@@ -668,7 +671,7 @@ pub fn generate_diff_html_with_budget(
         edges,
         tables: vec![
             ReportTable {
-                title: "5D Findings (CHRONOS001–006)".into(),
+                title: "5D Findings (CHRONOS001–009)".into(),
                 columns: vec!["Rule".into(), "Symbol".into(), "Location".into(), "Message".into(), "Failure Scenario".into()],
                 rows: finding_rows,
                 empty: "No findings triggered in this diff.".into(),

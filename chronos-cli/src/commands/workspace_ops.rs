@@ -137,6 +137,56 @@ pub fn run_hydrate(
     } else {
         workspace.join(&profile)
     };
+    if chronos_core::coverage::detect_coverage_format_file(&profile_abs)?.is_some() {
+        let mut session = WorkspaceSession::open(workspace, false)?;
+        if files.is_empty() {
+            session.ensure_indexed(None, 50_000)?;
+        } else {
+            session.ensure_indexed_files(&files, 300)?;
+        }
+        let report = session.hydrate_coverage(&profile_abs, None, None)?;
+        let (coverage, cov_unknowns, _) =
+            chronos_core::blast_radius::coverage::CoverageReport::from_graph(&session.graph);
+        let mut residual_unknowns = report.residual_unknowns;
+        for u in cov_unknowns {
+            if !residual_unknowns.contains(&u) {
+                residual_unknowns.push(u);
+            }
+        }
+        if json {
+            let out = serde_json::json!({
+                "_meta": { "provenance": { "untrusted_content": true, "source": "chronos-hydrate" } },
+                "kind": "coverage",
+                "format": report.format.as_str(),
+                "files_in_report": report.files_in_report,
+                "files_matched": report.files_matched,
+                "files_unmatched": report.files_unmatched,
+                "files_ambiguous": report.files_ambiguous,
+                "nodes_updated": report.nodes_updated,
+                "persisted_to_store": report.persisted_to_store,
+                "coverage_completeness": report.coverage_completeness,
+                "coverage": coverage,
+                "residual_unknowns": residual_unknowns,
+            });
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        } else {
+            println!(
+                "CHRONOS HYDRATE (coverage:{}) matched={}/{} unmatched={} ambiguous={} nodes_updated={} persisted={}",
+                report.format.as_str(),
+                report.files_matched,
+                report.files_in_report,
+                report.files_unmatched,
+                report.files_ambiguous,
+                report.nodes_updated,
+                report.persisted_to_store,
+            );
+            for u in residual_unknowns.iter().take(8) {
+                println!("  - {u}");
+            }
+        }
+        return Ok(());
+    }
+
     let telemetry_session = load_profile_from_file(&profile_abs)?;
     let mut session = WorkspaceSession::open(workspace, false)?;
     session.ensure_indexed_files(&files, 300)?;

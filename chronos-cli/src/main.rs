@@ -55,31 +55,15 @@ fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
         Commands::Audit { file, strict, test_cmd } => {
             run_async(commands::audit::run(workspace, file, strict, test_cmd))
         }
-        Commands::Diff {
-            staged,
-            commit,
-            range,
-            base,
-            head,
-            format,
-            json,
-            output,
-            json_out,
-            markdown_out,
-            sarif_out,
-            html_out,
-            ci,
-            fail_on,
-            min_cochange,
-            max_files,
-        } => {
+        Commands::Diff(args) => {
             use chronos_core::blast_radius::diff_report::FailThreshold;
             use commands::diff_audit::{execute_diff, DiffFormat, DiffOptions};
+            let args = *args;
 
-            let parsed_format = if json {
+            let parsed_format = if args.json {
                 DiffFormat::Json
             } else {
-                match DiffFormat::parse(&format) {
+                match DiffFormat::parse(&args.format) {
                     Ok(f) => f,
                     Err(e) => {
                         eprintln!("❌ {e}");
@@ -87,7 +71,7 @@ fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
                     }
                 }
             };
-            let parsed_fail_on = match FailThreshold::parse(&fail_on) {
+            let parsed_fail_on = match FailThreshold::parse(&args.fail_on) {
                 Ok(t) => t,
                 Err(e) => {
                     eprintln!("❌ {e}");
@@ -96,21 +80,24 @@ fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
             };
             let opts = DiffOptions {
                 workspace,
-                staged,
-                commit,
-                range,
-                base,
-                head,
+                staged: args.staged,
+                commit: args.commit,
+                range: args.range,
+                base: args.base,
+                head: args.head,
                 format: parsed_format,
-                output,
-                json_out,
-                markdown_out,
-                sarif_out,
-                html_out,
-                ci,
+                output: args.output,
+                json_out: args.json_out,
+                markdown_out: args.markdown_out,
+                sarif_out: args.sarif_out,
+                html_out: args.html_out,
+                ci: args.ci,
                 fail_on: parsed_fail_on,
-                min_cochange: min_cochange.min(100),
-                max_files,
+                min_cochange: args.min_cochange.min(100),
+                max_files: args.max_files,
+                coverage: args.coverage,
+                strip_prefix: args.strip_prefix,
+                policy_config: args.policy_config,
             };
             match execute_diff(&opts) {
                 Ok(0) => Ok(()),
@@ -125,6 +112,22 @@ fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
         Commands::Graph { files, query, symbol } => {
             run_async(commands::graph::run(workspace, files, query, symbol))
         }
+        Commands::Check(args) => match commands::check::run(workspace, *args) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("❌ {e}");
+                std::process::exit(2);
+            }
+        },
+        Commands::Coverage(args) => match commands::coverage::run(workspace, *args) {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("❌ {e}");
+                std::process::exit(2);
+            }
+        },
         Commands::Verify(args) => {
             match run_async_i32(Box::pin(commands::verify::run(workspace, *args))) {
                 Ok(0) => Ok(()),
@@ -333,12 +336,36 @@ mod tests {
         .unwrap();
         assert!(matches!(
             diff.command,
-            Commands::Diff {
-                ci: true,
-                min_cochange: 70,
-                ..
-            }
+            Commands::Diff(ref d) if d.ci && d.min_cochange == 70
         ));
+
+        let check_cmd = Cli::try_parse_from([
+            "chronos",
+            "check",
+            "--config",
+            "chronos.toml",
+            "--changed",
+            "--base",
+            "main",
+            "--format",
+            "sarif",
+            "--ci",
+        ])
+        .unwrap();
+        assert!(matches!(check_cmd.command, Commands::Check(_)));
+
+        let cov_cmd = Cli::try_parse_from([
+            "chronos",
+            "coverage",
+            "lcov.info",
+            "--format",
+            "lcov",
+            "--strip-prefix",
+            "/ci/",
+            "--json",
+        ])
+        .unwrap();
+        assert!(matches!(cov_cmd.command, Commands::Coverage(_)));
 
         let index_cmd = Cli::try_parse_from([
             "chronos",

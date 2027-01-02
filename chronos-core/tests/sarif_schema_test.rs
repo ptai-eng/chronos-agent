@@ -33,6 +33,7 @@ fn sample_payload_with_all_rules() -> DiffExportPayload {
         transitive_loop_depth: 3,
         linear_scan_in_loop: 1,
         alloc_in_loop: 2,
+        line_coverage_pct: None,
     }];
     let contract_breaks = vec![ContractBreakFinding {
         file: r"\\?\C:\Workspace\App\src\order service.ts".to_string(),
@@ -72,6 +73,7 @@ fn sample_payload_with_all_rules() -> DiffExportPayload {
         verification_surfaces: vec![],
         structured_findings: vec![],
         findings,
+        policy_violations: vec![],
         coverage: CoverageReport::default(),
         residual_unknowns: vec![],
         summary: DiffRiskSummary {
@@ -272,6 +274,7 @@ fn test_sarif_caps_at_5000_results_and_under_9_5_mb() {
             related_line: None,
             related_message: None,
             score: if i == 0 { 0.99 } else { 0.25 },
+            line_coverage_pct: None,
         })
         .collect();
 
@@ -316,6 +319,7 @@ fn test_sarif_caps_at_5000_results_and_under_9_5_mb() {
             related_line: Some(1),
             related_message: Some("Partner".to_string()),
             score: if i < 5 { 0.95 } else { 0.20 },
+            line_coverage_pct: None,
         })
         .collect();
 
@@ -330,4 +334,120 @@ fn test_sarif_caps_at_5000_results_and_under_9_5_mb() {
     let t_results = tdoc["runs"][0]["results"].as_array().unwrap();
     assert!(t_results.len() >= 5, "Must preserve high-priority CHRONOS001 errors");
     assert_eq!(t_results[0]["ruleId"].as_str(), Some("CHRONOS001"));
+}
+
+#[test]
+fn test_sarif_policy_rules_chronos007_008_009_schema_and_fingerprint() {
+    use chronos_core::blast_radius::diff_report_policy::diff_findings_from_policy;
+    use chronos_core::policy::{PolicyEdgePath, PolicyRuleKind, PolicySeverity, PolicyViolation};
+
+    let make_violations = |line: usize| {
+        vec![
+            PolicyViolation {
+                rule_id: "layer:domain".to_string(),
+                sarif_rule_id: "CHRONOS007".to_string(),
+                kind: PolicyRuleKind::LayerBoundary,
+                severity: PolicySeverity::Error,
+                file: "src/domain/order.rs".to_string(),
+                symbol: Some("apply".to_string()),
+                node_id: None,
+                line: Some(line),
+                message: "Layer domain must not depend on infra".to_string(),
+                remediation: Some("Use a port trait".to_string()),
+                edge_path: Some(PolicyEdgePath {
+                    from_file: "src/domain/order.rs".to_string(),
+                    from_layer: Some("domain".to_string()),
+                    from_symbol: Some("apply".to_string()),
+                    to_file: Some("src/infra/db.rs".to_string()),
+                    to_layer: Some("infra".to_string()),
+                    to_symbol: Some("query".to_string()),
+                    edge_kind: "CALLS".to_string(),
+                    provenance: Some("Ast".to_string()),
+                    line: Some(line),
+                    path_hops: vec!["src/domain/order.rs".into(), "src/infra/db.rs".into()],
+                }),
+                metric: None,
+                actual: None,
+                limit: None,
+            },
+            PolicyViolation {
+                rule_id: "no-eval".to_string(),
+                sarif_rule_id: "CHRONOS008".to_string(),
+                kind: PolicyRuleKind::ForbiddenImport,
+                severity: PolicySeverity::Error,
+                file: "src/ui/widget.ts".to_string(),
+                symbol: None,
+                node_id: None,
+                line: Some(line),
+                message: "Forbidden import 'eval-lib'".to_string(),
+                remediation: None,
+                edge_path: Some(PolicyEdgePath {
+                    from_file: "src/ui/widget.ts".to_string(),
+                    from_layer: None,
+                    from_symbol: None,
+                    to_file: None,
+                    to_layer: None,
+                    to_symbol: Some("eval-lib".to_string()),
+                    edge_kind: "RAW_IMPORT".to_string(),
+                    provenance: Some("Ast".to_string()),
+                    line: Some(line),
+                    path_hops: vec![],
+                }),
+                metric: None,
+                actual: None,
+                limit: None,
+            },
+            PolicyViolation {
+                rule_id: "threshold:min_line_coverage_pct".to_string(),
+                sarif_rule_id: "CHRONOS009".to_string(),
+                kind: PolicyRuleKind::Threshold,
+                severity: PolicySeverity::Warning,
+                file: "src/core/calc.rs".to_string(),
+                symbol: Some("tax".to_string()),
+                node_id: None,
+                line: Some(line),
+                message: "Line coverage 40.0% < 80.0%".to_string(),
+                remediation: None,
+                edge_path: None,
+                metric: Some("min_line_coverage_pct".to_string()),
+                actual: Some(40.0),
+                limit: Some(80.0),
+            },
+        ]
+    };
+
+    let mut p1 = sample_payload_with_all_rules();
+    p1.policy_violations = make_violations(10);
+    p1.findings = diff_findings_from_policy(&p1.policy_violations);
+    let doc1: Value = serde_json::from_str(&export_sarif(&p1)).unwrap();
+    assert_matches_oasis_schema_structure(&doc1);
+
+    let rule_ids: HashSet<&str> = doc1["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    for expected in ["CHRONOS007", "CHRONOS008", "CHRONOS009"] {
+        assert!(rule_ids.contains(expected), "Missing {expected} in SARIF rules");
+    }
+
+    let mut p2 = sample_payload_with_all_rules();
+    p2.policy_violations = make_violations(99);
+    p2.findings = diff_findings_from_policy(&p2.policy_violations);
+    let doc2: Value = serde_json::from_str(&export_sarif(&p2)).unwrap();
+    for i in 0..3 {
+        assert_eq!(
+            doc1["runs"][0]["results"][i]["partialFingerprints"]["chronos/v1"],
+            doc2["runs"][0]["results"][i]["partialFingerprints"]["chronos/v1"],
+            "SARIF fingerprint must be line-shift invariant"
+        );
+    }
+    let cov_prop = doc1["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["ruleId"] == "CHRONOS009")
+        .and_then(|r| r["properties"]["lineCoveragePct"].as_f64());
+    assert_eq!(cov_prop, Some(40.0));
 }

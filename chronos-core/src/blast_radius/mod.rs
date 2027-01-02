@@ -11,6 +11,7 @@
 
 pub mod coverage;
 pub mod diff_report;
+pub mod diff_report_policy;
 pub mod html_report;
 mod html_template;
 pub mod impact_matrix;

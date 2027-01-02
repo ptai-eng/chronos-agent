@@ -49,56 +49,7 @@ pub(crate) enum Commands {
         test_cmd: String,
     },
     /// PR-ready single-pass git diff blast-radius (Markdown, JSON, SARIF 2.1.0, HTML)
-    Diff {
-        /// Analyze staged changes instead of unstaged
-        #[arg(long)]
-        staged: bool,
-        /// Analyze a specific commit SHA
-        #[arg(long)]
-        commit: Option<String>,
-        /// Analyze a git range ("base...head" merge-base or "base..head")
-        #[arg(long)]
-        range: Option<String>,
-        /// Base git ref for PR diff (uses merge-base base...head with shallow fallback)
-        #[arg(long)]
-        base: Option<String>,
-        /// Head git ref for PR diff (defaults to HEAD when --base is provided)
-        #[arg(long)]
-        head: Option<String>,
-        /// Primary output format: text | json | markdown | sarif | html
-        #[arg(long, default_value = "markdown")]
-        format: String,
-        /// Backward-compatible alias for --format json
-        #[arg(long)]
-        json: bool,
-        /// Write primary output to a file path instead of stdout
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-        /// Sidecar JSON export path (single pass)
-        #[arg(long)]
-        json_out: Option<PathBuf>,
-        /// Sidecar Markdown export path (single pass)
-        #[arg(long)]
-        markdown_out: Option<PathBuf>,
-        /// Sidecar SARIF 2.1.0 export path (single pass)
-        #[arg(long)]
-        sarif_out: Option<PathBuf>,
-        /// Sidecar single-file HTML report export path (single pass)
-        #[arg(long)]
-        html_out: Option<PathBuf>,
-        /// Enforce CI exit code 1 when overall risk meets/exceeds --fail-on
-        #[arg(long)]
-        ci: bool,
-        /// Risk threshold for --ci gate: none | medium | high | critical
-        #[arg(long, default_value = "high")]
-        fail_on: String,
-        /// Minimum CO_CHANGES_WITH confidence percentage to report missing partners
-        #[arg(long, default_value_t = 60)]
-        min_cochange: usize,
-        /// Maximum number of source files to index across workspace
-        #[arg(long, default_value_t = 2000)]
-        max_files: usize,
-    },
+    Diff(Box<DiffArgs>),
     /// Quick 30-second Markdown impact summary for a function
     Glance {
         /// File to analyze
@@ -378,6 +329,10 @@ pub(crate) enum Commands {
         #[arg(long)]
         readonly: bool,
     },
+    /// Evaluate chronos.toml architecture policies across the workspace or changed files
+    Check(Box<commands::check::CheckArgs>),
+    /// Hydrate freshness-checked coverage (lcov, llvm-cov, cobertura, istanbul) into SQLite v4
+    Coverage(Box<commands::coverage::CoverageArgs>),
     /// Run targeted epistemic verification on changed symbols via graph-traced tests
     Verify(Box<commands::verify::VerifyArgs>),
     /// Run diff-scoped CST-aware OnceLock Super-Mutant testing on changed hunks
@@ -409,4 +364,66 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// Boxed CLI arguments for `chronos diff` (keeps `Commands` enum compact per clippy).
+#[derive(Debug, Clone, clap::Args)]
+pub(crate) struct DiffArgs {
+    /// Analyze staged changes instead of unstaged
+    #[arg(long)]
+    pub(crate) staged: bool,
+    /// Analyze a specific commit SHA
+    #[arg(long)]
+    pub(crate) commit: Option<String>,
+    /// Analyze a git range ("base...head" merge-base or "base..head")
+    #[arg(long)]
+    pub(crate) range: Option<String>,
+    /// Base git ref for PR diff (uses merge-base base...head with shallow fallback)
+    #[arg(long)]
+    pub(crate) base: Option<String>,
+    /// Head git ref for PR diff (defaults to HEAD when --base is provided)
+    #[arg(long)]
+    pub(crate) head: Option<String>,
+    /// Primary output format: text | json | markdown | sarif | html
+    #[arg(long, default_value = "markdown")]
+    pub(crate) format: String,
+    /// Backward-compatible alias for --format json
+    #[arg(long)]
+    pub(crate) json: bool,
+    /// Write primary output to a file path instead of stdout
+    #[arg(short, long)]
+    pub(crate) output: Option<PathBuf>,
+    /// Sidecar JSON export path (single pass)
+    #[arg(long)]
+    pub(crate) json_out: Option<PathBuf>,
+    /// Sidecar Markdown export path (single pass)
+    #[arg(long)]
+    pub(crate) markdown_out: Option<PathBuf>,
+    /// Sidecar SARIF 2.1.0 export path (single pass)
+    #[arg(long)]
+    pub(crate) sarif_out: Option<PathBuf>,
+    /// Sidecar single-file HTML report export path (single pass)
+    #[arg(long)]
+    pub(crate) html_out: Option<PathBuf>,
+    /// Enforce CI exit code 1 when overall risk meets/exceeds --fail-on
+    #[arg(long)]
+    pub(crate) ci: bool,
+    /// Risk threshold for --ci gate: none | medium | high | critical
+    #[arg(long, default_value = "high")]
+    pub(crate) fail_on: String,
+    /// Minimum CO_CHANGES_WITH confidence percentage to report missing partners
+    #[arg(long, default_value_t = 60)]
+    pub(crate) min_cochange: usize,
+    /// Maximum number of source files to index across workspace
+    #[arg(long, default_value_t = 2000)]
+    pub(crate) max_files: usize,
+    /// Optional coverage report (lcov, llvm-cov, cobertura, istanbul) for CHRONOS005
+    #[arg(long)]
+    pub(crate) coverage: Option<PathBuf>,
+    /// Optional CI path prefix stripped when matching --coverage entries
+    #[arg(long)]
+    pub(crate) strip_prefix: Option<String>,
+    /// Optional explicit chronos.toml policy file path inside workspace
+    #[arg(long)]
+    pub(crate) policy_config: Option<PathBuf>,
 }

@@ -66,11 +66,10 @@ fn evaluate_policy_inner(
         return Ok(report);
     };
 
-    let ws_root = policy
-        .path
+    let ws_root = graph
+        .workspace_root
         .as_deref()
-        .and_then(Path::parent)
-        .or(graph.workspace_root.as_deref());
+        .or_else(|| policy.path.as_deref().and_then(Path::parent));
 
     // Collect all workspace-relative file paths referenced by nodes or imports.
     let mut all_files_set: HashSet<String> = HashSet::new();

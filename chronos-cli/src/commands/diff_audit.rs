@@ -5,6 +5,9 @@
 //! partners (including non-AST files), and emits JSON, Markdown, Text, SARIF 2.1.0,
 //! and static HTML in a single indexing pass.
 
+use crate::commands::diff_audit_policy::{
+    evaluate_diff_policy, hydrate_diff_coverage, resolve_symbol_fresh_coverage,
+};
 use crate::commands::git_diff::{
     fetch_git_diff, git_show_file, parse_unified_diff_files, read_head_source, resolve_diff_mode,
 };
@@ -17,6 +20,7 @@ use chronos_core::{
             ContractBreakFinding, DiffChangeType, DiffExportPayload, DiffRiskSummary,
             FailThreshold, MissingCoChangePartner,
         },
+        diff_report_policy::diff_findings_from_policy,
         impact_matrix::{AffectedNode, CoverageReport, ImpactAnalyzer, RiskZone, StructuredFinding},
     },
     contract::signature::ModuleSignature,
@@ -25,6 +29,7 @@ use chronos_core::{
         query::VerificationSurface,
         schema::{ChronosGraph, NodeId, NodeKind},
     },
+    policy::load_policy,
     session::WorkspaceSession,
 };
 use std::collections::{HashMap, HashSet};
@@ -75,10 +80,15 @@ pub struct DiffOptions {
     pub fail_on: FailThreshold,
     pub min_cochange: usize,
     pub max_files: usize,
+    pub coverage: Option<PathBuf>,
+    pub strip_prefix: Option<String>,
+    pub policy_config: Option<PathBuf>,
 }
 
 /// Core single-pass workspace PR diff analyzer returning both `DiffExportPayload` and `ChronosGraph`.
 pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, ChronosGraph)> {
+    // Fail closed immediately (exit 2) on malformed chronos.toml or missing explicit --policy-config.
+    let loaded_policy = load_policy(&opts.workspace, opts.policy_config.as_deref())?;
     let mode = resolve_diff_mode(
         opts.staged,
         opts.commit.clone(),
@@ -89,10 +99,18 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
     let git_diff = fetch_git_diff(&opts.workspace, &mode)?;
     let parsed_files = parse_unified_diff_files(&git_diff.diff_text);
 
-    // Full read-only workspace indexing (Fixes Bug 1: changed-files-only blindness)
-    let mut session = WorkspaceSession::open_in_memory(opts.workspace.clone(), true);
+    // Read-only workspace open loads persisted SQLite v4 imports/coverage with :memory: fallback.
+    let mut session = WorkspaceSession::open(opts.workspace.clone(), true)?;
     session.ensure_indexed(None, opts.max_files)?;
+    let cov_hydration_unknowns = hydrate_diff_coverage(
+        &mut session,
+        &opts.workspace,
+        opts.coverage.as_deref(),
+        opts.strip_prefix.as_deref(),
+    )?;
     let graph = session.graph;
+    let mut stale_cov_files: HashSet<String> = HashSet::new();
+    let mut cov_freshness_unknowns: Vec<String> = cov_hydration_unknowns;
 
     let mut dispatcher = LanguageDispatcher::new()?;
     let mut changed_files: Vec<ChangedFileRecord> = Vec::new();
@@ -408,6 +426,10 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
             }
 
             let h = node.map(|n| &n.heuristics);
+            let line_coverage_pct = resolve_symbol_fresh_coverage(
+                &graph, &opts.workspace, &rel_file, node_id,
+                &mut stale_cov_files, &mut cov_freshness_unknowns,
+            );
             changed_symbols.push(ChangedSymbolRecord {
                 symbol: sym_name,
                 file: rel_file,
@@ -427,6 +449,7 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                 transitive_loop_depth: h.map(|x| x.transitive_loop_depth).unwrap_or(0),
                 linear_scan_in_loop: h.map(|x| x.linear_scan_in_loop).unwrap_or(0),
                 alloc_in_loop: h.map(|x| x.alloc_in_loop).unwrap_or(0),
+                line_coverage_pct,
             });
         } else {
             let score = if is_cb { 0.60 } else { 0.05 };
@@ -451,6 +474,7 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
                 transitive_loop_depth: 0,
                 linear_scan_in_loop: 0,
                 alloc_in_loop: 0,
+                line_coverage_pct: None,
             });
         }
     }
@@ -507,11 +531,16 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
     };
     let compound_score = (max_score + compound_bonus).max(cochange_floor).min(1.0);
 
+    let (policy_violations, policy_unknowns, policy_blocked) =
+        evaluate_diff_policy(&graph, &loaded_policy, &changed_file_set)?;
     let (coverage, mut residual_unknowns, uncertainty) = CoverageReport::from_graph(&graph);
     residual_unknowns.extend(git_diff.warnings);
+    for u in cov_freshness_unknowns.into_iter().chain(policy_unknowns) {
+        if !residual_unknowns.contains(&u) { residual_unknowns.push(u); }
+    }
 
     let overall_risk = RiskZone::from_score(compound_score);
-    let gate_blocked = opts.ci && opts.fail_on.exceeds(&overall_risk);
+    let gate_blocked = opts.ci && (opts.fail_on.exceeds(&overall_risk) || policy_blocked);
 
     let mut affected_nodes: Vec<AffectedNode> = dedup_affected.into_values().collect();
     affected_nodes.sort_by(|a, b| {
@@ -530,12 +559,13 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
     let mut affected_routes: Vec<String> = all_routes.into_iter().collect();
     affected_routes.sort();
 
-    let findings = build_diff_findings(
+    let mut findings = build_diff_findings(
         &changed_symbols,
         &contract_breaks,
         &missing_co_changes,
         &all_surfaces,
     );
+    findings.extend(diff_findings_from_policy(&policy_violations));
 
     let payload = DiffExportPayload {
         tool_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -552,6 +582,7 @@ pub fn analyze_diff_workspace(opts: &DiffOptions) -> Result<(DiffExportPayload, 
         verification_surfaces: all_surfaces,
         structured_findings: all_structured,
         findings,
+        policy_violations,
         coverage,
         residual_unknowns,
         summary: DiffRiskSummary {
@@ -726,6 +757,9 @@ mod tests {
             fail_on: FailThreshold::High,
             min_cochange: 60,
             max_files: 500,
+            coverage: None,
+            strip_prefix: None,
+            policy_config: None,
         };
 
         let (payload, _graph) = analyze_diff_workspace(&opts).unwrap();
