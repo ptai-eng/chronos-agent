@@ -10,10 +10,12 @@ use crate::ast::dispatcher::LanguageDispatcher;
 use crate::blast_radius::coverage::CoverageReport;
 use crate::graph::schema::ChronosGraph;
 use crate::graph::store::compute_file_xxhash64;
+use crate::indexer::DEFAULT_MAX_FILE_BYTES;
 use crate::mutation::arena::MUTATION_SCORE_THRESHOLD;
 use crate::mutation::operators::{
     build_super_mutant_waves, generate_mutants_for_ranges, supported_mutation_ext,
 };
+use crate::mutation::sandbox::{DEP_DIRS, SKIP_DIRS};
 use crate::mutation::verdict::{
     ChangedMutationStatus, MutantVerdict, MutationScores, MutationTiming,
 };
@@ -28,6 +30,9 @@ use super::changed_exec::{run_rust_group, run_script_group, TargetFile};
 use std::path::Path;
 use std::time::Instant;
 
+
+/// Maximum source file size (bytes) eligible for diff-scoped mutation generation (`2 MiB`).
+pub const MAX_MUTATION_FILE_BYTES: u64 = DEFAULT_MAX_FILE_BYTES;
 
 /// Configuration for `run_changed_mutation`.
 #[derive(Debug, Clone)]
@@ -186,6 +191,12 @@ pub async fn run_changed_mutation(
             unknowns.push(format!("Skipped unsupported mutation file '{rel_posix}'"));
             continue;
         };
+        if is_generated_or_minified_path(&rel_posix) {
+            unknowns.push(format!(
+                "Skipped generated/bundled file '{rel_posix}' (excluded build/dep dir or minified bundle)"
+            ));
+            continue;
+        }
         let abs = workspace_root.join(&rel_posix);
         if !abs.is_file() || is_symlink_or_reparse_point(&abs).unwrap_or(true) {
             unknowns.push(format!("Skipped missing or symlinked file '{rel_posix}'"));
@@ -193,6 +204,12 @@ pub async fn run_changed_mutation(
         }
         if std::fs::canonicalize(&abs).map(|c| !c.starts_with(&canon_ws)).unwrap_or(true) {
             unknowns.push(format!("Skipped out-of-workspace file '{rel_posix}'"));
+            continue;
+        }
+        if let Some(size) = file_size_exceeds_mutation_cap(&abs) {
+            unknowns.push(format!(
+                "Skipped oversized file '{rel_posix}' ({size} bytes > {MAX_MUTATION_FILE_BYTES} byte cap)"
+            ));
             continue;
         }
         let Ok(source) = std::fs::read_to_string(&abs) else {
@@ -423,6 +440,34 @@ fn finalize_report(
     }
 }
 
+fn is_generated_or_minified_path(rel_posix: &str) -> bool {
+    let p = Path::new(rel_posix);
+    for comp in p.components() {
+        if let std::path::Component::Normal(seg) = comp {
+            let s = seg.to_string_lossy();
+            if SKIP_DIRS
+                .iter()
+                .chain(DEP_DIRS.iter())
+                .any(|d| s.eq_ignore_ascii_case(d))
+            {
+                return true;
+            }
+        }
+    }
+    let lower_name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    [".min.js", ".min.mjs", ".min.cjs", ".bundle.js"]
+        .iter()
+        .any(|suffix| lower_name.ends_with(suffix))
+}
+
+fn file_size_exceeds_mutation_cap(abs: &Path) -> Option<u64> {
+    let len = std::fs::symlink_metadata(abs).ok()?.len();
+    (len > MAX_MUTATION_FILE_BYTES).then_some(len)
+}
+
 fn changed_hunk_ranges(cf: &ChangedFile, source: &str) -> Vec<(usize, usize)> {
     let mut lines: Vec<usize> = if !cf.added_lines.is_empty() {
         cf.added_lines.clone()
@@ -605,5 +650,77 @@ mod tests {
             assert_eq!(report.scores.runner_error, 1);
             assert_eq!(report.exit_code, 1);
         }
+    }
+
+    #[test]
+    fn test_skips_generated_bundles_and_oversized_files_with_residual_unknowns() {
+        assert!(is_generated_or_minified_path("action/dist/index.js"));
+        assert!(is_generated_or_minified_path("packages/web/BUILD/out.js"));
+        assert!(is_generated_or_minified_path("node_modules/pkg/index.js"));
+        assert!(is_generated_or_minified_path("src/vendor.min.js"));
+        assert!(is_generated_or_minified_path("src/app.bundle.js"));
+        assert!(!is_generated_or_minified_path("action/src/index.js"));
+        assert!(!is_generated_or_minified_path("src/distribute.rs"));
+
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(ws)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+
+        std::fs::create_dir_all(ws.join("action/dist")).unwrap();
+        std::fs::create_dir_all(ws.join("src")).unwrap();
+        std::fs::write(ws.join("action/dist/index.js"), "export const x = 1;\n").unwrap();
+        let big_bytes = MAX_MUTATION_FILE_BYTES as usize + 64;
+        std::fs::write(ws.join("src/big.js"), format!("const s = '{}';\n", "a".repeat(big_bytes))).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "init"]);
+
+        std::fs::write(ws.join("action/dist/index.js"), "export const x = 2;\n").unwrap();
+        std::fs::write(ws.join("src/big.js"), format!("const s = '{}';\n", "b".repeat(big_bytes))).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "update bundle and big file"]);
+
+        let graph = ChronosGraph::with_workspace_root(ws.to_path_buf());
+        let cfg = ChangedMutationConfig {
+            scope: GitScope::Range {
+                base: "HEAD~1".into(),
+                head: "HEAD".into(),
+                two_dot: false,
+            },
+            dry_run: true,
+            ..ChangedMutationConfig::default()
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let report = rt.block_on(run_changed_mutation(ws, &graph, &cfg)).unwrap();
+        assert_eq!(report.exit_code, 0);
+        assert!(report.outcomes.is_empty());
+        assert!(
+            report
+                .residual_unknowns
+                .iter()
+                .any(|u| u.contains("action/dist/index.js") && u.contains("generated/bundled")),
+            "expected residual_unknown for action/dist/index.js, got {:?}",
+            report.residual_unknowns
+        );
+        assert!(
+            report
+                .residual_unknowns
+                .iter()
+                .any(|u| u.contains("src/big.js") && u.contains("oversized")),
+            "expected residual_unknown for src/big.js, got {:?}",
+            report.residual_unknowns
+        );
     }
 }

@@ -20,7 +20,7 @@ use tempfile::TempDir;
 /// Maximum fallback copy size when symlink/junction creation is unavailable (`32 MiB`).
 pub const MAX_FALLBACK_COPY_BYTES: u64 = 32 * 1024 * 1024;
 
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     ".git",
     ".chronos",
     "target",
@@ -32,7 +32,7 @@ const SKIP_DIRS: &[&str] = &[
     ".mypy_cache",
 ];
 
-const DEP_DIRS: &[&str] = &["node_modules", ".venv", "venv"];
+pub(crate) const DEP_DIRS: &[&str] = &["node_modules", ".venv", "venv"];
 
 /// An isolated sandbox directory with tracked monorepo dependency links.
 /// Automatically detaches all links before removing the temporary directory on `Drop`.
