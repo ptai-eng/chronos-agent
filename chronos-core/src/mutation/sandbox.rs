@@ -360,10 +360,10 @@ fn link_dependency_dir(
     #[cfg(unix)]
     {
         match std::os::unix::fs::symlink(src, dst) {
-            Ok(()) => return Ok(true),
+            Ok(()) => Ok(true),
             Err(e) => {
                 let _ = (canon_ws_root, canon_sb_root);
-                return fallback_copy_if_small(src, dst, &format!("unix symlink failed: {e}"));
+                fallback_copy_if_small(src, dst, &format!("unix symlink failed: {e}"))
             }
         }
     }
