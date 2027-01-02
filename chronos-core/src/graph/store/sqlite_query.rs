@@ -39,6 +39,8 @@ const ALLOWED_TABLES: &[&str] = &[
     "nodes",
     "edges",
     "file_hashes",
+    "file_imports",
+    "file_coverage",
     "co_changes",
     "schema_meta",
     "fts_nodes",

@@ -14,8 +14,8 @@ use crate::ast::ts_parser::{CallKind, ImportRef, ParsedModule};
 pub use super::external_calls::normalize_http_route;
 use super::resolver_index::{CallResolution, CandidateIndex};
 use super::schema::{
-    rewrite_node_id_file, ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, EdgeProvenance, NodeId,
-    PendingCallRef,
+    rewrite_node_id_file, ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, EdgeProvenance,
+    FileCoverageRecord, NodeId, NodeKind, PendingCallRef, SourceLocation,
 };
 use super::store::FileHashRecord;
 
@@ -78,6 +78,8 @@ pub struct GraphFileBackup {
     pub old_nodes: Vec<ChronosNode>,
     pub old_incident_edges: Vec<(NodeId, NodeId, ChronosEdge)>,
     pub old_file_imports: HashMap<String, Vec<ImportRef>>,
+    pub old_pending_import_refs: HashMap<String, Vec<ImportRef>>,
+    pub old_file_coverage: HashMap<String, FileCoverageRecord>,
     pub old_file_struct_fields: StructFieldMap,
     pub old_file_local_types: LocalTypeMap,
     pub old_parser_unresolved_by_file: HashMap<String, usize>,
@@ -132,6 +134,10 @@ impl GraphFileBackup {
         }
         for (k, v) in &self.old_file_imports {
             graph.file_imports.insert(k.clone(), v.clone());
+        }
+        graph.pending_import_refs = self.old_pending_import_refs.clone();
+        for (k, v) in &self.old_file_coverage {
+            graph.file_coverage.insert(k.clone(), v.clone());
         }
         for (k, v) in &self.old_file_struct_fields {
             graph.file_struct_fields.insert(k.clone(), v.clone());
@@ -400,6 +406,28 @@ impl ChronosGraph {
             self.add_node(node);
             inserted += 1;
         }
+        let file_id = NodeId::file(&file_norm);
+        if !self.node_index.contains_key(&file_id) {
+            let file_name = std::path::Path::new(&file_norm)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&file_norm);
+            let max_end_line = parsed
+                .all_nodes()
+                .iter()
+                .map(|n| n.location.end_line)
+                .max()
+                .unwrap_or(1)
+                .max(parsed.sloc)
+                .max(1);
+            self.add_node(ChronosNode::new(
+                file_id,
+                NodeKind::File,
+                file_name,
+                file_norm.as_str(),
+                SourceLocation::lines(&file_norm, 1, max_end_line),
+            ));
+        }
         for (raw_from, raw_to) in &parsed.exposes_edges {
             let from_id = id_remap.get(raw_from).cloned().unwrap_or_else(|| raw_from.clone());
             let to_id = id_remap.get(raw_to).cloned().unwrap_or_else(|| raw_to.clone());
@@ -516,6 +544,7 @@ impl ChronosGraph {
         self.external_calls = ext;
         self.unresolved_call_sites = unres.saturating_add(parser_unres);
         self.pending_call_refs = still_pending;
+        let _ = super::import_resolver::resolve_file_imports(self, None);
         self.refresh_topology_metrics();
         edges_added
     }
@@ -560,13 +589,18 @@ impl ChronosGraph {
             .cloned()
             .collect();
 
-        // (2) Per-file resolver metadata & parser unresolved counts for `T`.
+        // (2) Per-file resolver metadata, coverage records & parser unresolved counts for `T`.
         let (mut old_file_imports, mut old_file_struct_fields, mut old_file_local_types) =
             (HashMap::new(), HashMap::new(), HashMap::new());
+        let mut old_file_coverage = HashMap::new();
         let mut old_parser_unresolved_by_file = HashMap::new();
+        let old_pending_import_refs = self.pending_import_refs.clone();
         for f in &touched_files {
             if let Some(v) = self.file_imports.get(f) {
                 old_file_imports.insert(f.clone(), v.clone());
+            }
+            if let Some(v) = self.file_coverage.get(f) {
+                old_file_coverage.insert(f.clone(), v.clone());
             }
             if let Some(v) = self.file_struct_fields.get(f) {
                 old_file_struct_fields.insert(f.clone(), v.clone());
@@ -657,6 +691,8 @@ impl ChronosGraph {
             self.unresolved_call_sites =
                 baseline_unres.saturating_add(unres).saturating_add(new_parser_total);
             self.pending_call_refs = still_pending;
+            report.edges_added +=
+                super::import_resolver::resolve_file_imports(self, Some(&touched_set));
             self.last_parsed = Some(Utc::now());
             self.refresh_topology_metrics();
 
@@ -682,6 +718,8 @@ impl ChronosGraph {
             old_nodes,
             old_incident_edges,
             old_file_imports,
+            old_pending_import_refs,
+            old_file_coverage,
             old_file_struct_fields,
             old_file_local_types,
             old_parser_unresolved_by_file,

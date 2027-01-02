@@ -11,8 +11,8 @@ use super::{
 use crate::graph::{
     git_coupling::CoChangePair,
     schema::{
-        ChronosEdge, ChronosNode, EdgeKind, EdgeProvenance, NodeId, SourceLocation,
-        StaticHeuristics, TelemetrySnapshot,
+        ChronosEdge, ChronosNode, EdgeKind, EdgeProvenance, NodeCoverageSnapshot, NodeId,
+        SourceLocation, StaticHeuristics, TelemetrySnapshot,
     },
 };
 use chrono::{DateTime, Utc};
@@ -32,7 +32,8 @@ SELECT id, name, qualified_name, kind, file, \
        alloc_in_loop, is_recursive, \
        is_hydrated, captured_at, exec_time_p50, exec_time_p95, exec_time_p99, \
        alloc_delta_kb, invocation_count, cpu_percent, is_hot_path, \
-       is_bottleneck, bottleneck_reason \
+       is_bottleneck, bottleneck_reason, \
+       line_coverage_pct, covered_lines, coverable_lines, branch_coverage_pct, coverage_hydrated \
 FROM nodes ORDER BY seq ASC";
 
 pub(super) const SELECT_EDGES_SQL: &str = "\
@@ -50,7 +51,8 @@ INSERT INTO nodes ( \
     alloc_in_loop, is_recursive, \
     is_hydrated, captured_at, exec_time_p50, exec_time_p95, exec_time_p99, \
     alloc_delta_kb, invocation_count, cpu_percent, is_hot_path, \
-    is_bottleneck, bottleneck_reason \
+    is_bottleneck, bottleneck_reason, \
+    line_coverage_pct, covered_lines, coverable_lines, branch_coverage_pct, coverage_hydrated \
 ) VALUES ( \
     ?1, ?2, ?3, ?4, ?5, \
     ?6, ?7, ?8, ?9, ?10, ?11, \
@@ -60,7 +62,8 @@ INSERT INTO nodes ( \
     ?26, ?27, \
     ?28, ?29, ?30, ?31, ?32, \
     ?33, ?34, ?35, ?36, \
-    ?37, ?38 \
+    ?37, ?38, \
+    ?39, ?40, ?41, ?42, ?43 \
 ) ON CONFLICT(id) DO UPDATE SET \
     name = excluded.name, qualified_name = excluded.qualified_name, \
     kind = excluded.kind, file = excluded.file, \
@@ -83,7 +86,12 @@ INSERT INTO nodes ( \
     exec_time_p99 = excluded.exec_time_p99, alloc_delta_kb = excluded.alloc_delta_kb, \
     invocation_count = excluded.invocation_count, cpu_percent = excluded.cpu_percent, \
     is_hot_path = excluded.is_hot_path, is_bottleneck = excluded.is_bottleneck, \
-    bottleneck_reason = excluded.bottleneck_reason";
+    bottleneck_reason = excluded.bottleneck_reason, \
+    line_coverage_pct = excluded.line_coverage_pct, \
+    covered_lines = excluded.covered_lines, \
+    coverable_lines = excluded.coverable_lines, \
+    branch_coverage_pct = excluded.branch_coverage_pct, \
+    coverage_hydrated = excluded.coverage_hydrated";
 
 pub(super) const UPSERT_EDGE_GUARDED_SQL: &str = "\
 INSERT INTO edges ( \
@@ -136,6 +144,7 @@ pub(super) fn bind_and_exec_node(
     let search_tokens = build_search_tokens(node);
     let t = node.telemetry.as_ref();
     let captured_at = t.map(|x| x.captured_at.to_rfc3339());
+    let cov = node.coverage.as_ref();
     stmt.execute(params![
         node.id.0,
         node.name,
@@ -175,6 +184,11 @@ pub(super) fn bind_and_exec_node(
         i64::from(t.is_some_and(|x| x.is_hot_path)),
         i64::from(t.is_some_and(|x| x.is_bottleneck)),
         t.and_then(|x| x.bottleneck_reason.as_deref()),
+        cov.and_then(|c| c.line_coverage_pct.map(f64::from)),
+        cov.map(|c| c.covered_lines as i64).unwrap_or(0),
+        cov.map(|c| c.coverable_lines as i64).unwrap_or(0),
+        cov.and_then(|c| c.branch_coverage_pct.map(f64::from)),
+        i64::from(cov.is_some()),
     ])?;
     Ok(())
 }
@@ -286,6 +300,17 @@ pub(super) fn row_to_chronos_node(r: &Row<'_>) -> Result<ChronosNode, rusqlite::
         None
     };
 
+    let coverage = if r.get::<_, i64>(41)? != 0 {
+        Some(NodeCoverageSnapshot {
+            line_coverage_pct: r.get::<_, Option<f64>>(37)?.map(|v| v as f32),
+            covered_lines: r.get::<_, i64>(38)?.max(0) as u32,
+            coverable_lines: r.get::<_, i64>(39)?.max(0) as u32,
+            branch_coverage_pct: r.get::<_, Option<f64>>(40)?.map(|v| v as f32),
+        })
+    } else {
+        None
+    };
+
     Ok(ChronosNode {
         id: NodeId(id),
         kind: str_to_node_kind(kind_str),
@@ -318,6 +343,7 @@ pub(super) fn row_to_chronos_node(r: &Row<'_>) -> Result<ChronosNode, rusqlite::
         contract_signature: r.get(11)?,
         contract_mutated: r.get::<_, i64>(12)? != 0,
         scip_symbol: r.get(13)?,
+        coverage,
     })
 }
 

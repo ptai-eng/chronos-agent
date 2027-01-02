@@ -451,8 +451,9 @@ pub fn helper_b() {
 
     let edges_ab = snapshot(&g_ab);
     let edges_ba = snapshot(&g_ba);
-    assert_eq!(edges_ab.len(), 3, "Expected helper_a->Beta::new, helper_a->helper_b, helper_b->helper_a");
-    assert_eq!(edges_ab, edges_ba, "Deferred batch ingestion must be order-independent");
+    let calls_ab: Vec<_> = edges_ab.iter().filter(|e| e.2 == "Calls").collect();
+    assert_eq!(calls_ab.len(), 3, "Expected helper_a->Beta::new, helper_a->helper_b, helper_b->helper_a");
+    assert_eq!(edges_ab, edges_ba, "Deferred batch ingestion must be order-independent (including Imports)");
     assert_eq!(g_ab.resolved_call_sites, g_ba.resolved_call_sites);
     assert_eq!(g_ab.external_calls, g_ba.external_calls);
     assert_eq!(g_ab.unresolved_call_sites, g_ba.unresolved_call_sites);

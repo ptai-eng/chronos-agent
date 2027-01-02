@@ -317,3 +317,29 @@ impl TelemetrySnapshot {
         self.bottleneck_reason = Some(reason.into());
     }
 }
+
+/// Per-node runtime coverage snapshot mirrored 1:1 with the 5 SQLite `v4` `nodes` coverage columns
+/// (`line_coverage_pct`, `covered_lines`, `coverable_lines`, `branch_coverage_pct`, `coverage_hydrated`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct NodeCoverageSnapshot {
+    pub line_coverage_pct: Option<f32>,
+    pub covered_lines: u32,
+    pub coverable_lines: u32,
+    pub branch_coverage_pct: Option<f32>,
+}
+
+/// Per-file runtime coverage record mirrored 1:1 with SQLite `v4` `file_coverage`.
+/// Consumers MUST compare `content_hash` against live disk `xxHash64` before trusting hits/misses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct FileCoverageRecord {
+    pub file: String,
+    pub format: String,
+    pub content_hash: String,
+    pub lines_found: u32,
+    pub lines_hit: u32,
+    pub branches_found: u32,
+    pub branches_hit: u32,
+    pub covered_lines: Vec<usize>,
+    pub uncovered_lines: Vec<usize>,
+    pub hydrated_at: String,
+}

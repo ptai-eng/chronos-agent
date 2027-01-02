@@ -1,10 +1,10 @@
-//! SQLite WAL + FTS5 schema DDL (`PRAGMA user_version = 3`) and canonical enum encoders.
+//! SQLite WAL + FTS5 schema DDL (`PRAGMA user_version = 4`) and canonical enum encoders.
 
 use crate::graph::schema::{ChronosNode, EdgeKind, NodeKind};
 use rusqlite::Connection;
 
-/// Current SQLite graph storage schema version (`PRAGMA user_version = 3`).
-pub const GRAPH_SCHEMA_VERSION: u32 = 3;
+/// Current SQLite graph storage schema version (`PRAGMA user_version = 4`).
+pub const GRAPH_SCHEMA_VERSION: u32 = 4;
 
 /// Writer connection pragmas tuned for Windows + Unix WAL concurrency & safety.
 pub const WRITER_PRAGMAS_SQL: &str = "
@@ -18,7 +18,8 @@ PRAGMA wal_autocheckpoint = 1000;
 PRAGMA trusted_schema = OFF;
 ";
 
-/// Normalized SQLite schema (v3) with lossless edges, non-FK `co_changes`, and external-content FTS5.
+/// Normalized SQLite schema (v4) with lossless edges, `file_imports`, `file_coverage`,
+/// 5 node coverage columns, non-FK `co_changes`, and external-content FTS5.
 pub const SCHEMA_DDL_SQL: &str = "
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
@@ -64,7 +65,12 @@ CREATE TABLE IF NOT EXISTS nodes (
     cpu_percent REAL NOT NULL DEFAULT 0.0,
     is_hot_path INTEGER NOT NULL DEFAULT 0,
     is_bottleneck INTEGER NOT NULL DEFAULT 0,
-    bottleneck_reason TEXT
+    bottleneck_reason TEXT,
+    line_coverage_pct REAL,
+    covered_lines INTEGER NOT NULL DEFAULT 0,
+    coverable_lines INTEGER NOT NULL DEFAULT 0,
+    branch_coverage_pct REAL,
+    coverage_hydrated INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS edges (
@@ -85,6 +91,28 @@ CREATE TABLE IF NOT EXISTS file_hashes (
     byte_len INTEGER NOT NULL DEFAULT 0,
     mtime_ns INTEGER NOT NULL DEFAULT 0,
     indexed_at TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS file_imports (
+    file TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    source_module TEXT NOT NULL,
+    imported_names_json TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    PRIMARY KEY (file, ord)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS file_coverage (
+    file TEXT PRIMARY KEY,
+    format TEXT NOT NULL,
+    content_hash TEXT NOT NULL DEFAULT '',
+    lines_found INTEGER NOT NULL,
+    lines_hit INTEGER NOT NULL,
+    branches_found INTEGER NOT NULL,
+    branches_hit INTEGER NOT NULL,
+    covered_lines_json TEXT NOT NULL DEFAULT '[]',
+    uncovered_lines_json TEXT NOT NULL DEFAULT '[]',
+    hydrated_at TEXT NOT NULL
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS co_changes (
@@ -113,9 +141,10 @@ CREATE INDEX IF NOT EXISTS idx_nodes_p99_hot ON nodes(is_hydrated, exec_time_p99
 CREATE INDEX IF NOT EXISTS idx_nodes_scip_symbol ON nodes(scip_symbol) WHERE scip_symbol IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_edges_to_kind ON edges(to_id, kind);
 CREATE INDEX IF NOT EXISTS idx_co_changes_file_b ON co_changes(file_b);
+CREATE INDEX IF NOT EXISTS idx_file_imports_source ON file_imports(source_module);
 ";
 
-/// Apply writer pragmas and initialize schema v3 + `PRAGMA user_version = 3`.
+/// Apply writer pragmas and initialize schema v4 + `PRAGMA user_version = 4`.
 pub fn init_writer_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(WRITER_PRAGMAS_SQL)?;
     conn.execute_batch(SCHEMA_DDL_SQL)?;

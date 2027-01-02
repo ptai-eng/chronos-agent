@@ -471,6 +471,7 @@ fn extract_use(node: Node, ctx: &mut RsWalkCtx<'_>) {
             from_file: ctx.path.to_path_buf(),
             imported_names,
             source_module,
+            line: node.start_position().row + 1,
         });
     }
 }

@@ -129,6 +129,7 @@ pub(crate) fn try_extract_require_declarator(
         from_file: file_path.to_path_buf(),
         imported_names,
         source_module,
+        line: declarator.start_position().row + 1,
     });
     true
 }
@@ -150,6 +151,7 @@ pub(crate) fn try_extract_bare_require(
         from_file: file_path.to_path_buf(),
         imported_names: Vec::new(),
         source_module,
+        line: expr_stmt.start_position().row + 1,
     });
     true
 }
@@ -279,6 +281,7 @@ pub(crate) fn try_extract_commonjs_export<'a>(
                     from_file: file_path.to_path_buf(),
                     imported_names,
                     source_module,
+                    line: assign_node.start_position().row + 1,
                 });
                 CommonJsExportAction::Handled
             } else {

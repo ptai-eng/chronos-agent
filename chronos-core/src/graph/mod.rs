@@ -13,6 +13,7 @@ pub mod agents_md;
 pub mod algorithms;
 pub(crate) mod external_calls;
 pub mod git_coupling;
+pub mod import_resolver;
 pub mod query;
 pub mod resolver;
 mod resolver_index;

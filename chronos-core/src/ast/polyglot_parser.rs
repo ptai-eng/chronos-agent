@@ -73,7 +73,7 @@ impl GoParser {
                 if let Some(path_node) = node.child_by_field_name("path") {
                     let pkg = node_text(path_node, ctx.source).trim_matches('"').to_string();
                     let short = pkg.rsplit('/').next().unwrap_or(&pkg).to_string();
-                    ctx.push_import(short, pkg);
+                    ctx.push_import(short, pkg, node.start_position().row + 1);
                 }
             }
             "call_expression" => {
@@ -184,7 +184,7 @@ impl CppParser {
                     let inc = node_text(path_node, ctx.source)
                         .trim_matches(['"', '<', '>'])
                         .to_string();
-                    ctx.push_import(inc.clone(), inc);
+                    ctx.push_import(inc.clone(), inc, node.start_position().row + 1);
                 }
             }
             "call_expression" => {
@@ -342,7 +342,7 @@ impl JavaParser {
                     .to_string();
                 if !raw.is_empty() {
                     let short = raw.rsplit('.').next().unwrap_or(&raw).to_string();
-                    ctx.push_import(short, raw);
+                    ctx.push_import(short, raw, node.start_position().row + 1);
                 }
             }
             "method_invocation" => {
@@ -414,11 +414,12 @@ impl WalkContext<'_> {
         ));
     }
 
-    fn push_import(&mut self, short: String, source_module: String) {
+    fn push_import(&mut self, short: String, source_module: String, line: usize) {
         self.module.import_refs.push(ImportRef {
             from_file: self.file_path.to_path_buf(),
             imported_names: vec![short],
             source_module,
+            line,
         });
     }
 

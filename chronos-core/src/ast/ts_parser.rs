@@ -57,11 +57,14 @@ impl CallRef {
 }
 
 /// An import reference discovered during AST parsing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportRef {
     pub from_file: PathBuf,
     pub imported_names: Vec<String>,
     pub source_module: String,
+    /// 1-based source line of the import declaration (0 when unknown/legacy).
+    #[serde(default)]
+    pub line: usize,
 }
 
 /// All symbols and relationships extracted from a single source file.
@@ -631,7 +634,12 @@ impl TypeScriptParser {
         if source_module.is_empty() {
             return None;
         }
-        Some(ImportRef { from_file: file_path.to_path_buf(), imported_names, source_module })
+        Some(ImportRef {
+            from_file: file_path.to_path_buf(),
+            imported_names,
+            source_module,
+            line: node.start_position().row + 1,
+        })
     }
 
     fn extract_test_blocks(

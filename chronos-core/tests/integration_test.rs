@@ -219,7 +219,7 @@ fn v1_2_typescript_call_and_test_edges_and_pagerank() {
     assert!(edges >= 2, "processOrder -> validateOrder (Calls) + test -> processOrder (Tests)");
 
     let pr = graph.compute_pagerank(20, 0.85);
-    assert_eq!(pr.len(), 3);
+    assert_eq!(pr.len(), 4, "2 functions + 1 test case + 1 File node");
 
     let validate_id = graph.nodes_by_kind(&NodeKind::Function)
         .into_iter()

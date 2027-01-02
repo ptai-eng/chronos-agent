@@ -54,6 +54,9 @@ pub struct ChronosNode {
     /// Optional canonical SCIP symbol string populated by SCIP overlay ingestion
     #[serde(default)]
     pub scip_symbol: Option<String>,
+    /// Optional runtime line/branch coverage snapshot (mirrors SQLite v4 `nodes` coverage columns)
+    #[serde(default)]
+    pub coverage: Option<NodeCoverageSnapshot>,
 }
 
 impl ChronosNode {
@@ -75,6 +78,7 @@ impl ChronosNode {
             contract_signature: None,
             contract_mutated: false,
             scip_symbol: None,
+            coverage: None,
         }
     }
 
@@ -191,6 +195,10 @@ pub struct ChronosGraph {
     pub(crate) pending_call_refs: Vec<PendingCallRef>,
     /// Per-file import statements indexed by normalized file path
     pub(crate) file_imports: HashMap<String, Vec<ImportRef>>,
+    /// Unresolved per-file import statements awaiting late-created or recreated targets
+    pub(crate) pending_import_refs: HashMap<String, Vec<ImportRef>>,
+    /// Per-file runtime coverage records keyed by normalized file path (freshness-checked via `content_hash`)
+    pub(crate) file_coverage: HashMap<String, FileCoverageRecord>,
     /// Per-file struct/class field types `(OwnerType, field_name, FieldType)`
     pub(crate) file_struct_fields: HashMap<String, Vec<StructFieldEntry>>,
     /// Per-file local variable and parameter types `(caller_id, var_name, TypeName)`
@@ -214,6 +222,8 @@ impl ChronosGraph {
             unresolved_call_sites: 0,
             pending_call_refs: Vec::new(),
             file_imports: HashMap::new(),
+            pending_import_refs: HashMap::new(),
+            file_coverage: HashMap::new(),
             file_struct_fields: HashMap::new(),
             file_local_types: HashMap::new(),
             parser_unresolved_by_file: HashMap::new(),
@@ -287,6 +297,22 @@ impl ChronosGraph {
                 targets.contains(&norm)
             })
             .collect();
+        // Record untouched importers whose `EdgeKind::Imports` target is being deleted so
+        // recreating the target file later re-emits the import edge from `file_imports`.
+        let mut requeue_importers: HashSet<String> = HashSet::new();
+        for &idx in &to_remove {
+            if self.graph[idx].kind == NodeKind::File {
+                for edge in self.graph.edges_directed(idx, petgraph::Direction::Incoming) {
+                    if edge.weight().kind == EdgeKind::Imports {
+                        let src_norm =
+                            self.normalize_file_path(&self.graph[edge.source()].location.file);
+                        if !targets.contains(&src_norm) {
+                            requeue_importers.insert(src_norm);
+                        }
+                    }
+                }
+            }
+        }
         let count = to_remove.len();
         to_remove.sort_by_key(|b| std::cmp::Reverse(b.index()));
         for idx in to_remove {
@@ -294,9 +320,19 @@ impl ChronosGraph {
         }
         for target_norm in targets {
             self.file_imports.remove(target_norm);
+            self.pending_import_refs.remove(target_norm);
+            self.file_coverage.remove(target_norm);
             self.file_struct_fields.remove(target_norm);
             self.file_local_types.remove(target_norm);
             self.parser_unresolved_by_file.remove(target_norm);
+        }
+        for importer in requeue_importers {
+            if let Some(imps) = self.file_imports.get(&importer) {
+                self.pending_import_refs
+                    .entry(importer)
+                    .or_default()
+                    .extend(imps.iter().cloned());
+            }
         }
         if count > 0 {
             self.node_index.clear();
@@ -391,6 +427,52 @@ impl ChronosGraph {
     /// Get a mutable reference to a node.
     pub fn get_node_mut(&mut self, id: &NodeId) -> Option<&mut ChronosNode> {
         self.node_index.get(id).copied().map(|idx| &mut self.graph[idx])
+    }
+
+    /// Return all parsed import references for a normalized file path.
+    pub fn file_imports(&self, file_rel: &str) -> &[ImportRef] {
+        self.file_imports
+            .get(file_rel)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Return all parsed import references across the graph.
+    pub fn all_file_imports(&self) -> &HashMap<String, Vec<ImportRef>> {
+        &self.file_imports
+    }
+
+    /// Return the unresolved import references pending for `file_rel`.
+    pub fn pending_import_refs_for(&self, file_rel: &str) -> &[ImportRef] {
+        self.pending_import_refs
+            .get(file_rel)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Return all unresolved import references across the graph.
+    pub fn all_pending_import_refs(&self) -> &HashMap<String, Vec<ImportRef>> {
+        &self.pending_import_refs
+    }
+
+    /// Return the persisted coverage record for `file_rel`, if any.
+    pub fn file_coverage_record(&self, file_rel: &str) -> Option<&FileCoverageRecord> {
+        self.file_coverage.get(file_rel)
+    }
+
+    /// Return all persisted file coverage records keyed by normalized file path.
+    pub fn all_file_coverage(&self) -> &HashMap<String, FileCoverageRecord> {
+        &self.file_coverage
+    }
+
+    /// Insert or replace a file coverage record.
+    pub fn set_file_coverage(&mut self, record: FileCoverageRecord) {
+        self.file_coverage.insert(record.file.clone(), record);
+    }
+
+    /// Remove cached coverage metadata for `file_rel`.
+    pub fn clear_file_coverage(&mut self, file_rel: &str) {
+        self.file_coverage.remove(file_rel);
     }
 
     /// Hydrate a node with telemetry data. Returns true if node was found.

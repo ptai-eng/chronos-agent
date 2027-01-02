@@ -407,6 +407,7 @@ fn extract_import(node: Node, ctx: &mut PyWalkCtx<'_>) {
                                 from_file: ctx.path.to_path_buf(),
                                 imported_names: vec![m.clone()],
                                 source_module: m,
+                                line: child.start_position().row + 1,
                             });
                         }
                     }
@@ -430,6 +431,7 @@ fn extract_import(node: Node, ctx: &mut PyWalkCtx<'_>) {
                                 from_file: ctx.path.to_path_buf(),
                                 imported_names: names,
                                 source_module: name,
+                                line: child.start_position().row + 1,
                             });
                         }
                     }
@@ -487,6 +489,7 @@ fn extract_import(node: Node, ctx: &mut PyWalkCtx<'_>) {
                 from_file: ctx.path.to_path_buf(),
                 imported_names,
                 source_module,
+                line: node.start_position().row + 1,
             });
         }
         _ => {}

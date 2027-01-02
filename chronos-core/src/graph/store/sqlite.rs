@@ -11,10 +11,14 @@ use super::{
         UPSERT_CO_CHANGE_SQL, UPSERT_EDGE_GUARDED_SQL, UPSERT_FILE_HASH_SQL, UPSERT_TELEMETRY_SQL,
     },
     sqlite_query::{execute_sandboxed_sql_file, execute_sandboxed_sql_on_conn},
+    sqlite_v4::{load_v4_into_graph, replace_all_v4_tx, sync_delta_v4_tx, upsert_coverage_batch_tx},
     FileDelta, FileHashRecord, FtsHit, GraphPersistBatch, GraphStore, LoadReport, PersistStats,
     QueryRequest, QueryResult, ScipOverlayBatch, StoreError, TelemetryUpsertRow,
 };
-use crate::graph::{git_coupling::CoChangePair, schema::ChronosGraph};
+use crate::graph::{
+    git_coupling::CoChangePair,
+    schema::{ChronosGraph, FileCoverageRecord, NodeCoverageSnapshot, NodeId},
+};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::collections::HashMap;
@@ -286,6 +290,7 @@ impl GraphStore for SqliteGraphStore {
                 }
             }
             graph.finish_bulk_load();
+            load_v4_into_graph(conn, graph)?;
 
             let co_changes_loaded: usize = conn
                 .query_row("SELECT COUNT(*) FROM co_changes", [], |r| r.get::<_, i64>(0))
@@ -408,6 +413,7 @@ impl GraphStore for SqliteGraphStore {
             snapshot.cochange_head_sha,
             snapshot.scip_ingest_meta,
         )?;
+        replace_all_v4_tx(&tx, snapshot.graph)?;
 
         tx.execute("INSERT INTO fts_nodes(fts_nodes) VALUES('rebuild')", [])?;
         tx.commit()?;
@@ -510,6 +516,7 @@ impl GraphStore for SqliteGraphStore {
         }
 
         sync_affected_neighbor_metrics_tx(&tx, deltas, pre_neighbors)?;
+        sync_delta_v4_tx(&tx, deltas)?;
 
         if let Some(last) = deltas.last() {
             write_graph_meta_tx(
@@ -663,6 +670,18 @@ impl GraphStore for SqliteGraphStore {
             "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('last_hydrated', ?1)",
             [last_hydrated],
         )?;
+        tx.commit()?;
+        Ok(updated)
+    }
+
+    fn upsert_coverage_batch(
+        &self,
+        files: &[FileCoverageRecord],
+        nodes: &[(NodeId, NodeCoverageSnapshot)],
+    ) -> Result<usize, StoreError> {
+        let mut conn = self.lock_writer()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = upsert_coverage_batch_tx(&tx, files, nodes)?;
         tx.commit()?;
         Ok(updated)
     }

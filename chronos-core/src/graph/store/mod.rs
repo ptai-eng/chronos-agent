@@ -9,6 +9,7 @@ pub mod schema_ddl;
 pub mod sqlite;
 mod sqlite_codec;
 pub mod sqlite_query;
+mod sqlite_v4;
 
 pub use migration::{
     is_symlink_or_reparse_point, prepare_sqlite_storage, validate_chronos_dir, MigrationReport,
@@ -17,9 +18,13 @@ pub use schema_ddl::GRAPH_SCHEMA_VERSION;
 pub use sqlite::{SqliteGraphStore, DEFAULT_IN_MEMORY_SNAPSHOT_MAX_NODES};
 pub use sqlite_query::{validate_readonly_sql, MAX_SQL_LENGTH};
 
+use crate::ast::ts_parser::ImportRef;
 use crate::graph::{
     git_coupling::CoChangePair,
-    schema::{ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, NodeId},
+    schema::{
+        ChronosEdge, ChronosGraph, ChronosNode, EdgeKind, FileCoverageRecord,
+        NodeCoverageSnapshot, NodeId,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -174,6 +179,7 @@ pub struct FileDelta<'a> {
     pub file_rel: String,
     pub nodes: Vec<&'a ChronosNode>,
     pub incident_edges: Vec<(NodeId, NodeId, ChronosEdge)>,
+    pub file_imports: &'a [ImportRef],
     pub file_hash: Option<&'a FileHashRecord>,
     pub resolved_call_sites: usize,
     pub external_calls: usize,
@@ -204,11 +210,13 @@ impl<'a> FileDelta<'a> {
         } else {
             graph.incident_edges_for_ids(&file_node_ids)
         };
+        let file_imports = graph.file_imports(&file_rel);
 
         Self {
             file_rel,
             nodes,
             incident_edges,
+            file_imports,
             file_hash,
             resolved_call_sites: graph.resolved_call_sites,
             external_calls: graph.external_calls,
@@ -310,6 +318,11 @@ pub trait GraphStore: Send + Sync {
         &self,
         rows: &[TelemetryUpsertRow],
         last_hydrated: &str,
+    ) -> Result<usize, StoreError>;
+    fn upsert_coverage_batch(
+        &self,
+        files: &[FileCoverageRecord],
+        nodes: &[(NodeId, NodeCoverageSnapshot)],
     ) -> Result<usize, StoreError>;
 
     fn load_co_changes(&self) -> Result<(Vec<CoChangePair>, Option<String>), StoreError>;

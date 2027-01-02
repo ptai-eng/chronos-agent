@@ -62,6 +62,7 @@ fn make_rich_fn_node(file: &str, name: &str) -> ChronosNode {
         contract_signature: Some("fn(x: i32, y: &str) -> Result<bool>".to_string()),
         contract_mutated: true,
         scip_symbol: Some(format!("rust-analyzer cargo demo 0.1.0 {name}().")),
+        coverage: None,
     }
 }
 
@@ -77,6 +78,7 @@ fn make_tricky_node() -> ChronosNode {
         contract_signature: None,
         contract_mutated: false,
         scip_symbol: None,
+        coverage: None,
     }
 }
 
