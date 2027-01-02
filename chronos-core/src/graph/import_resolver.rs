@@ -389,14 +389,19 @@ pub fn resolve_file_imports(
             new_pending_updates.push((from_file, imps.clone()));
             continue;
         }
+        let is_touched_source = target_files.is_none_or(|touched| touched.contains(&from_file));
         let mut still_pending: Vec<ImportRef> = Vec::new();
         for imp in imps {
             if let Some(target_rel) = index.resolve(&from_file, imp) {
                 if target_rel == from_file {
                     continue;
                 }
+                // For delta passes (`target_files = Some(touched)`), untouched pending importers
+                // may only attach edges targeting a file in `touched` so rollback & FileDelta stay exact.
+                let target_in_scope =
+                    is_touched_source || target_files.is_none_or(|touched| touched.contains(&target_rel));
                 let to_id = NodeId::file(&target_rel);
-                if graph.node_index.contains_key(&to_id) {
+                if target_in_scope && graph.node_index.contains_key(&to_id) {
                     let lines = if imp.line > 0 { vec![imp.line] } else { Vec::new() };
                     let edge = ChronosEdge {
                         kind: EdgeKind::Imports,
@@ -418,7 +423,16 @@ pub fn resolve_file_imports(
 
     let mut edges_added = 0usize;
     for (src, dst, edge) in edges_to_add {
-        if graph.add_edge(&src, &dst, edge).is_ok() {
+        let is_new_or_expanded = match graph.get_edge(&src, &dst, &EdgeKind::Imports) {
+            None => true,
+            Some(existing) => {
+                let existing_lines = existing.all_call_site_lines();
+                edge.call_site_lines
+                    .iter()
+                    .any(|line| !existing_lines.contains(line))
+            }
+        };
+        if graph.add_edge(&src, &dst, edge).is_ok() && is_new_or_expanded {
             edges_added += 1;
         }
     }

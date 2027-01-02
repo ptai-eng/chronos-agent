@@ -304,3 +304,79 @@ fn v3_db_auto_rebuilds_writable_and_readonly_falls_back_to_memory() {
     let rw = WorkspaceSession::open(root.to_path_buf(), false).unwrap();
     assert_eq!(rw.store.as_ref().unwrap().schema_version().unwrap(), 4);
 }
+
+#[test]
+fn deleting_one_target_requeues_only_deleted_import_without_duplicates_and_tracks_edges_added() {
+    let mut dispatcher = LanguageDispatcher::new().unwrap();
+    let mut g = ChronosGraph::new();
+
+    let mod_a = dispatcher
+        .parse_source(
+            PathBuf::from("src/a.ts").as_path(),
+            "import { fb } from './b';\nimport { fc } from './c';\nexport function run() { return fb() + fc(); }\n",
+        )
+        .unwrap();
+    let mod_b = dispatcher
+        .parse_source(
+            PathBuf::from("src/b.ts").as_path(),
+            "export function fb() { return 1; }\n",
+        )
+        .unwrap();
+    let mod_c = dispatcher
+        .parse_source(
+            PathBuf::from("src/c.ts").as_path(),
+            "export function fc() { return 2; }\n",
+        )
+        .unwrap();
+
+    g.ingest_parsed_module_deferred(&mod_a);
+    g.ingest_parsed_module_deferred(&mod_b);
+    g.ingest_parsed_module_deferred(&mod_c);
+    g.resolve_pending_calls_and_routes();
+    assert!(g.pending_import_refs_for("src/a.ts").is_empty());
+
+    // Delete B -> ONLY `./b` is requeued (not still-live `./c`).
+    let mut del_b = HashSet::new();
+    del_b.insert(PathBuf::from("src/b.ts"));
+    g.remove_nodes_for_files(&del_b);
+    let pending = g.pending_import_refs_for("src/a.ts");
+    assert_eq!(pending.len(), 1, "expected only ./b pending, got: {pending:?}");
+    assert_eq!(pending[0].source_module, "./b");
+
+    // Re-create B -> adds A -> B Imports edge; second in-place re-index of B adds 0 new edges.
+    let (_bk1, rep1) = g.replace_files_preserving_inbound(std::slice::from_ref(&mod_b), vec![], (0, 0));
+    assert!(g.pending_import_refs_for("src/a.ts").is_empty());
+    assert!(rep1.edges_added >= 1);
+    let (_bk2, rep2) = g.replace_files_preserving_inbound(std::slice::from_ref(&mod_b), vec![], (0, 0));
+    assert_eq!(rep2.edges_added, 0, "unchanged re-index must not overcount existing Imports edge");
+
+    // Delete B twice -> still strictly len 1 (no duplicates, no ./c).
+    g.remove_nodes_for_files(&del_b);
+    g.remove_nodes_for_files(&del_b);
+    let pending2 = g.pending_import_refs_for("src/a.ts");
+    assert_eq!(pending2.len(), 1, "repeated deletes must not duplicate pending refs: {pending2:?}");
+    assert_eq!(pending2[0].source_module, "./b");
+
+    // Verify untouched unrelated pending import A -> D is NOT emitted during a B-only delta.
+    let mut g2 = ChronosGraph::new();
+    let mod_a2 = dispatcher
+        .parse_source(
+            PathBuf::from("src/a.ts").as_path(),
+            "import { fd } from './d';\nexport function run() { return fd(); }\n",
+        )
+        .unwrap();
+    g2.ingest_parsed_module(&mod_a2);
+    // Simulate a File node for d.ts existing while A -> D remained pending.
+    let mod_d = dispatcher
+        .parse_source(
+            PathBuf::from("src/d.ts").as_path(),
+            "export function fd() { return 3; }\n",
+        )
+        .unwrap();
+    g2.ingest_parsed_module_deferred(&mod_d);
+    let (_bk3, _rep3) = g2.replace_files_preserving_inbound(std::slice::from_ref(&mod_b), vec![], (0, 0));
+    assert!(
+        g2.get_edge(&NodeId::file("src/a.ts"), &NodeId::file("src/d.ts"), &EdgeKind::Imports).is_none(),
+        "B-only delta must not attach untouched A -> D Imports edge"
+    );
+}

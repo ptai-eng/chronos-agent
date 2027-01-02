@@ -298,17 +298,41 @@ impl ChronosGraph {
             })
             .collect();
         // Record untouched importers whose `EdgeKind::Imports` target is being deleted so
-        // recreating the target file later re-emits the import edge from `file_imports`.
-        let mut requeue_importers: HashSet<String> = HashSet::new();
+        // recreating the target file later re-emits ONLY the affected import edges (deduped).
+        let mut requeue_importers: HashMap<String, HashSet<usize>> = HashMap::new();
+        let mut deleting_file_node = false;
         for &idx in &to_remove {
             if self.graph[idx].kind == NodeKind::File {
+                deleting_file_node = true;
                 for edge in self.graph.edges_directed(idx, petgraph::Direction::Incoming) {
                     if edge.weight().kind == EdgeKind::Imports {
                         let src_norm =
                             self.normalize_file_path(&self.graph[edge.source()].location.file);
                         if !targets.contains(&src_norm) {
-                            requeue_importers.insert(src_norm);
+                            let lines = requeue_importers.entry(src_norm).or_default();
+                            lines.extend(edge.weight().all_call_site_lines());
                         }
+                    }
+                }
+            }
+        }
+        let mut requeued_refs: Vec<(String, Vec<ImportRef>)> = Vec::new();
+        if deleting_file_node && !requeue_importers.is_empty() {
+            let import_index = super::import_resolver::ImportTargetIndex::from_graph(self);
+            for (importer, deleted_lines) in requeue_importers {
+                if let Some(imps) = self.file_imports.get(&importer) {
+                    let matched: Vec<ImportRef> = imps
+                        .iter()
+                        .filter(|imp| {
+                            import_index
+                                .resolve(&importer, imp)
+                                .is_some_and(|t| targets.contains(&t))
+                                || (imp.line > 0 && deleted_lines.contains(&imp.line))
+                        })
+                        .cloned()
+                        .collect();
+                    if !matched.is_empty() {
+                        requeued_refs.push((importer, matched));
                     }
                 }
             }
@@ -326,13 +350,11 @@ impl ChronosGraph {
             self.file_local_types.remove(target_norm);
             self.parser_unresolved_by_file.remove(target_norm);
         }
-        for importer in requeue_importers {
-            if let Some(imps) = self.file_imports.get(&importer) {
-                self.pending_import_refs
-                    .entry(importer)
-                    .or_default()
-                    .extend(imps.iter().cloned());
-            }
+        for (importer, matched) in requeued_refs {
+            let entry = self.pending_import_refs.entry(importer).or_default();
+            entry.extend(matched);
+            let mut seen: HashSet<(String, usize)> = HashSet::new();
+            entry.retain(|i| seen.insert((i.source_module.clone(), i.line)));
         }
         if count > 0 {
             self.node_index.clear();
