@@ -218,8 +218,10 @@ fn stale_content_hash_invalidates_coverage_and_delta_clears_file_and_node_covera
         stale_rep
             .violations
             .iter()
-            .all(|v| v.metric.as_deref() != Some("min_line_coverage_pct")),
-        "stale coverage must never fire min_line_coverage_pct"
+            .all(|v| v.metric.as_deref() != Some("line_coverage_pct")
+                && v.rule_id != "threshold:min_line_coverage_pct"),
+        "stale coverage must never fire min_line_coverage_pct: {:?}",
+        stale_rep.violations
     );
     assert!(
         stale_rep
@@ -451,6 +453,11 @@ fn policy_edge_path_covers_type_only_imports_calls_transitive_hops_and_forbidden
         "import { runSvc } from '../service/svc';\nexport function enter() { return runSvc(); }\n",
     )
     .unwrap();
+    std::fs::write(
+        root.join("src/api/caller.ts"),
+        "import { queryDb } from '../infra/db';\nexport function callDb() { return queryDb(); }\n",
+    )
+    .unwrap();
 
     std::fs::write(
         root.join("chronos.toml"),
@@ -475,6 +482,12 @@ from = ["src/api/**"]
 deny = ["lodash", "lodash/*"]
 allow = ["lodash/fp"]
 severity = "error"
+
+[[forbidden_imports]]
+id = "no-infra-db"
+from = ["src/api/**"]
+deny = ["src/infra/db.ts"]
+severity = "error"
 "#,
     )
     .unwrap();
@@ -487,6 +500,7 @@ severity = "error"
     // 1. Direct type-only TS import api -> infra with exact PolicyEdgePath.
     let direct_imp = rep.violations.iter().find(|v| {
         v.kind == PolicyRuleKind::LayerBoundary
+            && v.file == "src/api/handler.ts"
             && v.edge_path
                 .as_ref()
                 .is_some_and(|e| e.edge_kind == "IMPORTS" && e.to_file.as_deref() == Some("src/infra/db.ts"))
@@ -496,6 +510,22 @@ severity = "error"
     assert_eq!(ep.from_layer.as_deref(), Some("api"));
     assert_eq!(ep.to_layer.as_deref(), Some("infra"));
     assert_eq!(ep.line, Some(1));
+
+    // 1b. Direct CALLS edge path api/caller.ts::callDb -> infra/db.ts::queryDb.
+    let direct_call = rep.violations.iter().find(|v| {
+        v.kind == PolicyRuleKind::LayerBoundary
+            && v.edge_path.as_ref().is_some_and(|e| {
+                e.edge_kind == "CALLS"
+                    && e.from_file == "src/api/caller.ts"
+                    && e.to_file.as_deref() == Some("src/infra/db.ts")
+            })
+    });
+    let direct_call = direct_call.expect("expected direct CALLS violation api/caller.ts -> infra/db.ts");
+    let call_ep = direct_call.edge_path.as_ref().unwrap();
+    assert_eq!(call_ep.from_layer.as_deref(), Some("api"));
+    assert_eq!(call_ep.to_layer.as_deref(), Some("infra"));
+    assert_eq!(call_ep.from_symbol.as_deref(), Some("callDb"));
+    assert_eq!(call_ep.to_symbol.as_deref(), Some("queryDb"));
 
     // 2. Transitive path_hops: api/entry.ts -> service/svc.ts -> infra/db.ts.
     let trans = rep.violations.iter().find(|v| {
@@ -510,18 +540,38 @@ severity = "error"
     assert!(hops.iter().any(|h| h.contains("svc.ts")));
     assert!(hops.iter().any(|h| h.contains("db.ts")));
 
-    // 3. Forbidden import blocks `lodash` but allows `lodash/fp`.
-    let forbidden: Vec<_> = rep
+    // 3a. Raw forbidden import blocks `lodash` (to_symbol = Some("lodash")) but allows `lodash/fp`.
+    let raw_forbidden: Vec<_> = rep
         .violations
         .iter()
-        .filter(|v| v.kind == PolicyRuleKind::ForbiddenImport)
+        .filter(|v| v.kind == PolicyRuleKind::ForbiddenImport && v.rule_id == "forbidden:no-lodash")
         .collect();
-    assert_eq!(forbidden.len(), 1, "expected only lodash (not lodash/fp): {forbidden:?}");
-    assert_eq!(
-        forbidden[0].edge_path.as_ref().unwrap().to_symbol.as_deref(),
-        Some("lodash")
+    assert_eq!(raw_forbidden.len(), 1, "expected only lodash (not lodash/fp): {raw_forbidden:?}");
+    let raw_ep = raw_forbidden[0].edge_path.as_ref().unwrap();
+    assert_eq!(raw_ep.edge_kind, "RAW_IMPORT");
+    assert_eq!(raw_ep.to_file, None);
+    assert_eq!(raw_ep.to_symbol.as_deref(), Some("lodash"));
+    assert_eq!(raw_forbidden[0].sarif_rule_id, "CHRONOS008");
+
+    // 3b. Resolved EdgeKind::Imports forbidden import blocks `src/infra/db.ts` (to_file set, to_symbol None).
+    let resolved_forbidden = rep.violations.iter().find(|v| {
+        v.kind == PolicyRuleKind::ForbiddenImport
+            && v.rule_id == "forbidden:no-infra-db"
+            && v.edge_path.as_ref().is_some_and(|e| {
+                e.edge_kind == "IMPORTS"
+                    && e.to_file.as_deref() == Some("src/infra/db.ts")
+                    && e.to_symbol.is_none()
+            })
+    });
+    assert!(
+        resolved_forbidden.is_some(),
+        "expected resolved IMPORTS forbidden_imports violation for src/infra/db.ts, got {:?}",
+        rep.violations
+            .iter()
+            .filter(|v| v.kind == PolicyRuleKind::ForbiddenImport)
+            .collect::<Vec<_>>()
     );
-    assert_eq!(forbidden[0].sarif_rule_id, "CHRONOS008");
+    assert_eq!(resolved_forbidden.unwrap().sarif_rule_id, "CHRONOS008");
 }
 
 #[test]
@@ -615,13 +665,17 @@ severity = "error"
     };
     let blocked = session.apply_plan(&breach_plan).unwrap();
     assert!(blocked.quality_report.is_blocked(), "expected Gate 5 block on new violation/fan_in");
-    assert!(blocked
-        .quality_report
-        .blocked
-        .iter()
-        .any(|f| f.gate == chronos_core::quality_gate::GateKind::Policy));
+    assert!(
+        blocked.quality_report.blocked.iter().any(|f| {
+            f.gate == chronos_core::quality_gate::GateKind::Policy
+                && f.message.contains("readDb")
+                && f.message.contains("fan_in")
+        }),
+        "expected Gate 5 block on 1-hop untouched callee readDb max_fan_in, got {:?}",
+        blocked.quality_report.blocked
+    );
 
-    // Confirm Stage 2.5 blocks the same new violation, then succeeds with `force: true`.
+    // Confirm Stage 2.5 blocks the same new violation (specifically untouched callee max_fan_in), then succeeds with `force: true`.
     let edit_block = rt
         .block_on(execute_edit_symbol(
             &mut session,
@@ -636,7 +690,15 @@ severity = "error"
         ))
         .unwrap();
     assert_eq!(edit_block.status, "blocked_requires_force");
-    assert!(!edit_block.policy_violations.is_empty());
+    assert!(
+        edit_block.policy_violations.iter().any(|v| {
+            v.rule_id == "threshold:max_fan_in"
+                && v.metric.as_deref() == Some("fan_in")
+                && v.symbol.as_deref() == Some("readDb")
+        }),
+        "expected Stage 2.5 max_fan_in violation on untouched callee readDb, got {:?}",
+        edit_block.policy_violations
+    );
 
     let edit_forced = rt
         .block_on(execute_edit_symbol(
