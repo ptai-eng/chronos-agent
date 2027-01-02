@@ -102,6 +102,7 @@ fn gate_label(gate: GateKind) -> &'static str {
         GateKind::Contract => "contract",
         GateKind::Complexity => "complexity",
         GateKind::Orphan => "orphan",
+        GateKind::Policy => "policy",
     }
 }
 

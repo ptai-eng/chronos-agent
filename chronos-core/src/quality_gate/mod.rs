@@ -6,12 +6,14 @@
 //! 2. **Contract Gate** (`contract.rs`) — co-edit-aware signature/arity/route break delta.
 //! 3. **Complexity Gate** (`complexity.rs`) — loop-depth, SCC recursion & scan delta.
 //! 4. **Orphan Gate** (`orphans.rs`) — dangling calls & 5-point-filtered dead symbols.
+//! 5. **Policy Gate** (`policy.rs`) — line-free `chronos.toml` governance delta.
 
 pub mod complexity;
 pub mod contract;
 pub mod orphans;
 pub mod overlay;
 mod overlay_resolve;
+pub mod policy;
 pub mod syntax;
 
 #[cfg(test)]
@@ -37,7 +39,7 @@ pub enum QualityGateMode {
     Advisory,
 }
 
-/// Which of the 4 post-edit quality delta gates emitted a finding.
+/// Which of the 5 post-edit quality delta gates emitted a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateKind {
@@ -45,6 +47,7 @@ pub enum GateKind {
     Contract,
     Complexity,
     Orphan,
+    Policy,
 }
 
 /// Severity bucket inside `QualityGateReport`.
@@ -237,11 +240,32 @@ pub(crate) fn mode_severity(
     }
 }
 
-/// Evaluate all 4 post-edit quality delta gates over a zero-clone `ShadowGraphOverlay`.
+/// Evaluate all 5 post-edit quality delta gates over a zero-clone `ShadowGraphOverlay`.
+///
+/// Discovers `<workspace_root>/chronos.toml` automatically when `graph.workspace_root` is set.
 pub fn evaluate_quality_delta(
     graph: &ChronosGraph,
     changes: &[StagedFileChange],
     mode: QualityGateMode,
+) -> QualityGateReport {
+    evaluate_quality_delta_inner(graph, changes, mode, None)
+}
+
+/// Evaluate all 5 post-edit quality delta gates using an optional pre-loaded `chronos.toml` policy.
+pub fn evaluate_quality_delta_with_policy(
+    graph: &ChronosGraph,
+    changes: &[StagedFileChange],
+    mode: QualityGateMode,
+    loaded_policy: Option<&crate::policy::LoadedPolicy>,
+) -> QualityGateReport {
+    evaluate_quality_delta_inner(graph, changes, mode, loaded_policy)
+}
+
+fn evaluate_quality_delta_inner(
+    graph: &ChronosGraph,
+    changes: &[StagedFileChange],
+    mode: QualityGateMode,
+    loaded_policy: Option<&crate::policy::LoadedPolicy>,
 ) -> QualityGateReport {
     let mut report = QualityGateReport::new(mode);
     if changes.is_empty() {
@@ -265,6 +289,12 @@ pub fn evaluate_quality_delta(
 
     // Gate 4: Dangling Calls & Orphan Private Symbols
     orphans::run_orphans_gate(&overlay, &mut report);
+
+    // Gate 5: Line-Free `chronos.toml` Architecture Policy Delta (bypassable via force: true)
+    match loaded_policy {
+        Some(policy) => policy::run_policy_gate_with_policy(&overlay, policy, &mut report),
+        None => policy::run_policy_gate(&overlay, &mut report),
+    }
 
     report
 }

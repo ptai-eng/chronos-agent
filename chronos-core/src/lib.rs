@@ -32,6 +32,7 @@ pub mod graph;
 pub mod indexer;
 pub mod lsp;
 pub mod mutation;
+pub mod policy;
 pub mod quality_gate;
 pub mod registry;
 #[cfg(feature = "scip")]

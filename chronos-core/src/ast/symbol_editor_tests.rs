@@ -254,3 +254,80 @@ async fn test_unindexed_file_does_not_inherit_callers_from_other_file() {
     assert_eq!(outcome.fan_in, 0);
     assert!(outcome.affected_callers.is_empty());
 }
+
+#[tokio::test]
+async fn test_stage25_policy_gate_blocks_new_violation_before_write_and_allows_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let ui_file = dir.path().join("src").join("ui").join("page.rs");
+    let db_file = dir.path().join("src").join("db").join("repo.rs");
+    std::fs::create_dir_all(ui_file.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(db_file.parent().unwrap()).unwrap();
+
+    let orig_ui = "pub fn render() -> i32 {\n    1\n}\n";
+    std::fs::write(&ui_file, orig_ui).unwrap();
+    std::fs::write(&db_file, "pub fn query() -> i32 {\n    42\n}\n").unwrap();
+    std::fs::write(
+        dir.path().join("chronos.toml"),
+        "schema_version = 1\n[layers.ui]\npaths = [\"src/ui/**\"]\nallow_deps = []\nseverity = \"error\"\n[layers.db]\npaths = [\"src/db/**\"]\nallow_deps = []\n",
+    )
+    .unwrap();
+
+    let mut session = WorkspaceSession::open_in_memory(dir.path().to_path_buf(), false);
+    session.ensure_indexed(None, 100).unwrap();
+
+    // Dry-run surfaces Stage 2.5 policy violations without touching disk.
+    let dry = execute_edit_symbol(
+        &mut session,
+        EditSymbolRequest {
+            symbol: "render".to_string(),
+            file: ui_file.clone(),
+            operation: EditOperation::ReplaceBody,
+            new_code: "pub fn render() -> i32 {\n    query()\n}".to_string(),
+            dry_run: true,
+            force: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(dry.status, "dry_run");
+    assert!(!dry.is_error);
+    assert!(dry.policy_violations.iter().any(|v| v.sarif_rule_id == "CHRONOS007"));
+    assert_eq!(std::fs::read_to_string(&ui_file).unwrap(), orig_ui);
+
+    // Non-forced write blocks and leaves disk untouched.
+    let blocked = execute_edit_symbol(
+        &mut session,
+        EditSymbolRequest {
+            symbol: "render".to_string(),
+            file: ui_file.clone(),
+            operation: EditOperation::ReplaceBody,
+            new_code: "pub fn render() -> i32 {\n    query()\n}".to_string(),
+            dry_run: false,
+            force: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(blocked.status, "blocked_requires_force");
+    assert!(blocked.is_error);
+    assert!(blocked.policy_violations.iter().any(|v| v.sarif_rule_id == "CHRONOS007"));
+    assert_eq!(std::fs::read_to_string(&ui_file).unwrap(), orig_ui);
+
+    // Forced write overrides bypassable policy block.
+    let forced = execute_edit_symbol(
+        &mut session,
+        EditSymbolRequest {
+            symbol: "render".to_string(),
+            file: ui_file.clone(),
+            operation: EditOperation::ReplaceBody,
+            new_code: "pub fn render() -> i32 {\n    query()\n}".to_string(),
+            dry_run: false,
+            force: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(forced.status, "applied");
+    assert!(!forced.is_error);
+    assert!(std::fs::read_to_string(&ui_file).unwrap().contains("query()"));
+}

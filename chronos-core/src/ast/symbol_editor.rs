@@ -6,13 +6,16 @@
 //! 3. Normalizes indentation to the target column and preserves CRLF/LF + UTF-8 BOM
 //! 4. Stage 1 In-Memory Tree-sitter Syntax Gate
 //! 5. Stage 2 Contract & Caller Blast-Radius Gate (`blocked_requires_force` unless `force: true`)
-//! 6. Atomic disk write + immediate graph delta sync.
+//! 6. Stage 2.5 Line-Free `chronos.toml` Architecture Policy Delta Gate (`blocked_requires_force` unless `force: true`)
+//! 7. Atomic disk write + immediate graph delta sync.
 
 use crate::ast::atomic_writer::AtomicFileWriter;
 use crate::ast::edit::{
     apply_edits_in_memory, generate_unified_diff, FreshParsedFile, FreshSymbolSpan, TextEdit,
 };
 use crate::graph::query::{GraphQueryEngine, VerificationSurface};
+use crate::policy::{evaluate_policy_delta, load_policy, map_policy_severity, PolicyViolation};
+use crate::quality_gate::{FindingSeverity, StagedFileChange};
 use crate::session::WorkspaceSession;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -62,7 +65,7 @@ pub struct EditSymbolRequest {
     pub force: bool,
 }
 
-/// Structured result of `WorkspaceSession::edit_symbol` including 2-Stage Gate diagnostics.
+/// Structured result of `WorkspaceSession::edit_symbol` including 2.5-Stage Gate diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditSymbolOutcome {
     /// `"applied"` | `"dry_run"` | `"syntax_error"` | `"blocked_requires_force"`
@@ -78,6 +81,10 @@ pub struct EditSymbolOutcome {
     pub fan_in: usize,
     pub affected_callers: Vec<String>,
     pub verification_surfaces: Vec<VerificationSurface>,
+    #[serde(default)]
+    pub policy_violations: Vec<PolicyViolation>,
+    #[serde(default)]
+    pub policy_residual_unknowns: Vec<String>,
     pub unified_diff: String,
     pub summary: String,
 }
@@ -127,6 +134,8 @@ pub async fn execute_edit_symbol(
             fan_in: 0,
             affected_callers: Vec::new(),
             verification_surfaces: Vec::new(),
+            policy_violations: Vec::new(),
+            policy_residual_unknowns: Vec::new(),
             unified_diff,
             summary: format!(
                 "Syntax validation failed at {}:{} — disk untouched.",
@@ -161,7 +170,34 @@ pub async fn execute_edit_symbol(
         resolve_graph_dependents(session, &fresh, &target, &req.symbol);
     let fan_in = affected_callers.len();
 
+    // Stage 2.5: Line-Free `chronos.toml` Policy Delta Gate (runs before dry-run return & disk write)
+    let (policy_violations, policy_residual_unknowns, blocking_policy_ids) =
+        evaluate_stage25_policy(session, &fresh, &file_rel, &candidate_source, &edit)?;
+    let policy_blocked = !blocking_policy_ids.is_empty();
+    let contract_blocked = signature_changed && fan_in > 0;
+
     if req.dry_run {
+        let summary = if contract_blocked && policy_blocked {
+            format!(
+                "Dry-run valid syntax; contract signature changed with {} caller(s) and {} blocking policy violation(s) ({}) — would require force=true.",
+                fan_in,
+                blocking_policy_ids.len(),
+                blocking_policy_ids.join(", ")
+            )
+        } else if contract_blocked {
+            format!(
+                "Dry-run valid syntax; contract signature changed with {} caller(s) — would require force=true.",
+                fan_in
+            )
+        } else if policy_blocked {
+            format!(
+                "Dry-run valid syntax; {} blocking policy violation(s) ({}) — would require force=true.",
+                blocking_policy_ids.len(),
+                blocking_policy_ids.join(", ")
+            )
+        } else {
+            "Dry-run valid syntax; ready to apply.".to_string()
+        };
         return Ok(EditSymbolOutcome {
             status: "dry_run".to_string(),
             is_error: false,
@@ -175,19 +211,37 @@ pub async fn execute_edit_symbol(
             fan_in,
             affected_callers,
             verification_surfaces,
+            policy_violations,
+            policy_residual_unknowns,
             unified_diff,
-            summary: if signature_changed && fan_in > 0 {
-                format!(
-                    "Dry-run valid syntax; contract signature changed with {} caller(s) — would require force=true.",
-                    fan_in
-                )
-            } else {
-                "Dry-run valid syntax; ready to apply.".to_string()
-            },
+            summary,
         });
     }
 
-    if signature_changed && fan_in > 0 && !req.force {
+    if (contract_blocked || policy_blocked) && !req.force {
+        let summary = match (contract_blocked, policy_blocked) {
+            (true, true) => format!(
+                "Blocked: contract signature changed for '{}' ({} caller(s): {}) and {} policy violation(s) ({}). Fix or pass force=true.",
+                req.symbol,
+                fan_in,
+                affected_callers.join(", "),
+                blocking_policy_ids.len(),
+                blocking_policy_ids.join(", ")
+            ),
+            (true, false) => format!(
+                "Blocked: contract signature changed for '{}' which has {} active caller(s) ({}). Inspect callers or pass force=true.",
+                req.symbol,
+                fan_in,
+                affected_callers.join(", ")
+            ),
+            (false, true) => format!(
+                "Blocked by chronos.toml policy gate: {} violation(s) ({}) on '{}'. Fix or pass force=true.",
+                blocking_policy_ids.len(),
+                blocking_policy_ids.join(", "),
+                file_rel
+            ),
+            (false, false) => unreachable!(),
+        };
         return Ok(EditSymbolOutcome {
             status: "blocked_requires_force".to_string(),
             is_error: true,
@@ -196,18 +250,15 @@ pub async fn execute_edit_symbol(
             operation: req.operation.as_str().to_string(),
             old_signature: old_fn_sig,
             new_signature: new_fn_sig,
-            signature_changed: true,
+            signature_changed,
             syntax_error: None,
             fan_in,
-            affected_callers: affected_callers.clone(),
+            affected_callers,
             verification_surfaces,
+            policy_violations,
+            policy_residual_unknowns,
             unified_diff,
-            summary: format!(
-                "Blocked: contract signature changed for '{}' which has {} active caller(s) ({}). Inspect callers or pass force=true.",
-                req.symbol,
-                fan_in,
-                affected_callers.join(", ")
-            ),
+            summary,
         });
     }
 
@@ -228,6 +279,8 @@ pub async fn execute_edit_symbol(
         fan_in,
         affected_callers,
         verification_surfaces,
+        policy_violations,
+        policy_residual_unknowns,
         unified_diff,
         summary: format!(
             "Applied '{}' on '{}' in {} and synced graph delta.",
@@ -236,6 +289,37 @@ pub async fn execute_edit_symbol(
             fresh.abs_path.display()
         ),
     })
+}
+
+fn evaluate_stage25_policy(
+    session: &WorkspaceSession,
+    fresh: &FreshParsedFile,
+    file_rel: &str,
+    candidate_source: &str,
+    edit: &TextEdit,
+) -> Result<(Vec<PolicyViolation>, Vec<String>, Vec<String>)> {
+    let loaded = load_policy(&session.workspace_root, None)?;
+    if !loaded.policy_loaded {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    }
+    let mut change = StagedFileChange::modified(
+        &fresh.abs_path,
+        fresh.source.clone(),
+        candidate_source.to_string(),
+        vec![edit.clone()],
+    );
+    change.file_rel = file_rel.to_string();
+    let delta = evaluate_policy_delta(&session.graph, &[change], &loaded)?;
+    let mode = loaded.mode().into_quality_gate_mode();
+    let mut blocking_ids: Vec<String> = delta
+        .violations
+        .iter()
+        .filter(|v| map_policy_severity(v.severity, mode) == FindingSeverity::Block)
+        .map(|v| format!("{}:{}", v.sarif_rule_id, v.rule_id))
+        .collect();
+    blocking_ids.sort_unstable();
+    blocking_ids.dedup();
+    Ok((delta.violations, delta.residual_unknowns, blocking_ids))
 }
 
 fn build_symbol_text_edit(
