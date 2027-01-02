@@ -28,6 +28,7 @@
 pub mod ast;
 pub mod blast_radius;
 pub mod contract;
+pub mod coverage;
 pub mod graph;
 pub mod indexer;
 pub mod lsp;
@@ -39,6 +40,7 @@ pub mod registry;
 pub mod scip;
 pub mod script;
 pub mod session;
+mod session_coverage;
 pub mod telemetry;
 pub mod verify;
 
