@@ -42,6 +42,8 @@ rusqlite = { workspace = true }
 chrono = { workspace = true }
 rayon = { workspace = true }
 ignore = { workspace = true }
+globset = { workspace = true }
+toml = { workspace = true }
 tempfile = { workspace = true }
 async-trait = "0.1"
 rhai = { workspace = true }

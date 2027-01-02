@@ -74,6 +74,10 @@ rayon = "1"
 # Respectful .gitignore/.chronosignore directory walker
 ignore = "0.4"
 
+# Glob matching and TOML policy parsing (v2.2.0)
+globset = "0.4"
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+
 # Embedded sandboxed scripting engine (v1.8 5D Script Engine)
 rhai = { version = "1", features = ["serde"] }
 
