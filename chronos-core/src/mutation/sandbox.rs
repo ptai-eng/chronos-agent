@@ -279,12 +279,18 @@ pub fn resolve_shared_cargo_target_dir(
     (Some(strip_verbatim_prefix(target_dir)), cold_cache_warmup)
 }
 
+fn dir_has_entry(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|mut it| it.next())
+        .is_some()
+}
+
 fn is_target_dir_cold(target_dir: &Path) -> bool {
-    let deps_dir = target_dir.join("debug").join("deps");
-    match std::fs::read_dir(deps_dir) {
-        Ok(mut it) => it.next().is_none(),
-        Err(_) => true,
-    }
+    let debug_dir = target_dir.join("debug");
+    // Support both legacy Cargo (< 1.100: `debug/deps`) and Cargo >= 1.100
+    // unit-based layout (`debug/build/<pkg>/<unit-hash>`).
+    !dir_has_entry(&debug_dir.join("deps")) && !dir_has_entry(&debug_dir.join("build"))
 }
 
 fn dir_size_capped(dir: &Path, limit: u64) -> Result<u64> {
@@ -548,6 +554,16 @@ mod tests {
         std::fs::write(deps.join("fake.rlib"), b"x").unwrap();
         let (_, cold_second) = resolve_shared_cargo_target_dir(tmp.path(), false);
         assert!(!cold_second);
+
+        // Cargo >= 1.100 unit-based layout (`debug/build/<pkg>/<unit-hash>` without `debug/deps`).
+        let tmp_v1100 = tempfile::tempdir().unwrap();
+        let (rw_v1100, cold_v1100_first) = resolve_shared_cargo_target_dir(tmp_v1100.path(), false);
+        let dir_v1100 = rw_v1100.expect("writable v1.100+ target dir");
+        assert!(cold_v1100_first);
+        let unit_dir = dir_v1100.join("debug/build/tiny_mut/unit0123");
+        std::fs::create_dir_all(&unit_dir).unwrap();
+        let (_, cold_v1100_second) = resolve_shared_cargo_target_dir(tmp_v1100.path(), false);
+        assert!(!cold_v1100_second);
     }
 
     #[test]
