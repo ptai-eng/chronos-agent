@@ -152,14 +152,19 @@ chronos index --workspace .
 # Overlay repeatable SCIP indexes (e.g. monorepo packages):
 chronos index --workspace . --scip packages/api/index.scip --scip packages/web/index.scip
 
-# Query .chronos/graph.db through the 7-layer read-only SQL sandbox:
-chronos query "SELECT name, file, fan_in FROM nodes WHERE kind = 'Function' ORDER BY fan_in DESC LIMIT 10"
+# Query .chronos/graph.db (SQLite v4) through the 7-layer read-only SQL sandbox:
+chronos query "SELECT name, file, fan_in, line_coverage_pct FROM nodes WHERE kind = 'Function' ORDER BY fan_in DESC LIMIT 10"
 
-# Apply a transactional multi-file patch plan with 4-gate post-edit quality delta:
+# Enforce chronos.toml architecture policies & hydrate freshness-checked coverage:
+chronos check --ci --json
+chronos coverage lcov.info --json
+
+# Apply a transactional multi-file patch plan with 5-gate post-edit quality delta:
 chronos apply-plan plan.json --dry-run --json
 
-# Run risk-tiered post-edit verification with zero-shell test execution:
+# Run risk-tiered post-edit verification & diff-scoped CST Super-Mutant gate:
 chronos verify --changed --json
+chronos mutate --changed --dry-run --json
 ```
 
 ---

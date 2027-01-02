@@ -1,5 +1,5 @@
 name: 'CHRONOS 5D PR Blast-Radius'
-description: '5D code graph PR blast-radius comments, contract breaks, missing co-change partners, SARIF 2.1.0 & offline HTML reports'
+description: '5D code graph PR blast-radius, chronos.toml policy checks, coverage-aware SARIF 2.1.0 & offline HTML reports'
 author: 'CHRONOS-AGENT Project'
 
 branding:
@@ -8,9 +8,9 @@ branding:
 
 inputs:
   version:
-    description: 'Pinned CHRONOS-AGENT release tag (e.g. v2.1.0)'
+    description: 'Pinned CHRONOS-AGENT release tag (e.g. v2.2.0)'
     required: false
-    default: 'v2.1.0'
+    default: 'v2.2.0'
   fail-on:
     description: 'Gate threshold to fail the check: none | medium | high | critical (default: none advisory)'
     required: false
@@ -35,6 +35,14 @@ inputs:
     description: 'Workspace subdirectory to analyze'
     required: false
     default: '.'
+  coverage-path:
+    description: 'Optional coverage report path (lcov, llvm-cov JSON, cobertura XML, or istanbul JSON) passed to chronos diff --coverage'
+    required: false
+    default: ''
+  policy-config:
+    description: 'Optional explicit chronos.toml policy config path inside workspace passed to chronos diff --policy-config'
+    required: false
+    default: ''
   github-token:
     description: 'GitHub token for PR comments and SARIF upload'
     required: false

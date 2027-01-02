@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="100%" height="100%" role="img" aria-labelledby="arch-title arch-desc">
   <title id="arch-title">CHRONOS-AGENT — 5D Living Code Intelligence &amp; Symbolic Editing Architecture</title>
-  <desc id="arch-desc">Four-tier system schematic showing 7-Language Streaming Parallel Tree-sitter AST, Repeatable SCIP Ingest, Opt-In Hybrid LspSemanticAdapter, Cross-Boundary Route Stitching, Git Temporal Co-Change Coupling, and Runtime Telemetry feeding ChronosGraph + SQLite WAL/FTS5 GraphStore with a 7-Layer Read-Only SQL Sandbox and Sandboxed Rhai Engine, powering Fresh-Parse AST Editing, Transactional Patch Plans, 4-Gate Post-Edit Quality Delta, Edge-Verified Refactoring, Risk-Tiered Verify Runner, Semantic Contract Broker, Super-Mutant Arena, and Blast-Radius Matrix exposed over 15 MCP Tools, 8-Client Multi-Agent Scaffolder, CLI, and VS Code HUD.</desc>
+  <desc id="arch-desc">Four-tier system schematic showing 7-Language Streaming Parallel Tree-sitter AST, Repeatable SCIP Ingest, Opt-In Hybrid LspSemanticAdapter, Cross-Boundary Route Stitching, Git Temporal Co-Change Coupling, Runtime Telemetry, and Freshness-Checked Coverage (lcov, llvm-cov, cobertura, istanbul) feeding ChronosGraph + SQLite v4 WAL/FTS5 GraphStore (file_imports, file_coverage, 5 node coverage cols) with a 7-Layer Read-Only SQL Sandbox and Sandboxed Rhai Engine, powering Fresh-Parse AST Editing, Transactional Patch Plans, 5-Gate Post-Edit Quality Delta (incl. chronos.toml policy), Edge-Verified Refactoring, Risk-Tiered Verify Runner, Semantic Contract Broker, CST-Aware OnceLock Super-Mutant Arena, and Blast-Radius Matrix exposed over 15 Canonical / 12 Readonly MCP Tools, 8-Client Multi-Agent Scaffolder, CLI, and VS Code HUD.</desc>
   <defs>
     <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1" fill="rgba(45,49,66,0.08)"/>
@@ -72,8 +72,8 @@
   <rect x="620" y="96" width="320" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
   <rect x="632" y="104" width="60" height="14" rx="2" fill="none" stroke="rgba(45,49,66,0.4)" stroke-width="0.8"/>
   <text x="662" y="114" fill="#2d3142" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">RUNTIME</text>
-  <text x="780" y="128" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">Live &amp; Offline Telemetry Hydrator</text>
-  <text x="780" y="146" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">Speedscope • Flamegraph • OTLP • Opt-In CDP/eBPF</text>
+  <text x="780" y="128" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">Telemetry &amp; Coverage Hydrator</text>
+  <text x="780" y="146" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">lcov • llvm-cov • cobertura • istanbul • OTLP</text>
 
   <!-- ================= ROW 2: 5D CORE GRAPH ================= -->
   <!-- Box 2A: Focal 5D Knowledge Graph (Coral Accent) -->
@@ -87,8 +87,8 @@
   <rect x="696" y="208" width="264" height="72" rx="6" fill="#ededef" stroke="#4f5d75" stroke-width="1"/>
   <rect x="708" y="216" width="56" height="14" rx="2" fill="none" stroke="#4f5d75" stroke-width="0.8"/>
   <text x="736" y="226" fill="#4f5d75" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">SQLITE</text>
-  <text x="828" y="244" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">SQLite WAL/FTS5 GraphStore</text>
-  <text x="828" y="264" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">graph.db • 7-Layer SQL Sandbox • Readonly</text>
+  <text x="828" y="244" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">SQLite v4 WAL/FTS5 GraphStore</text>
+  <text x="828" y="264" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">file_imports • file_coverage • SQL Sandbox</text>
 
   <!-- ================= ROW 3: ANALYTICAL PILLARS ================= -->
   <!-- Box 3A: AST Edit & Edge-Verified Refactor -->
@@ -96,14 +96,14 @@
   <rect x="212" y="336" width="56" height="14" rx="2" fill="none" stroke="rgba(45,49,66,0.4)" stroke-width="0.8"/>
   <text x="240" y="346" fill="#2d3142" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">PILLAR 2</text>
   <text x="328" y="364" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">Fresh AST Edit &amp; Edge Refactor</text>
-  <text x="328" y="384" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">Patch Plans • 4-Gate Delta • Atomic Rollback</text>
+  <text x="328" y="384" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">Patch Plans • 5-Gate Policy Delta • Rollback</text>
 
   <!-- Box 3B: Semantic Contract Broker & Super-Mutant -->
   <rect x="484" y="328" width="256" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
   <rect x="496" y="336" width="56" height="14" rx="2" fill="none" stroke="rgba(45,49,66,0.4)" stroke-width="0.8"/>
   <text x="524" y="346" fill="#2d3142" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">PILLAR 3</text>
-  <text x="612" y="364" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">Contract Broker &amp; Super-Mutant</text>
-  <text x="612" y="384" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">300ms Watcher • Env-Switch Mutants • Gate</text>
+  <text x="612" y="364" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">Policy Gate &amp; CST Super-Mutant</text>
+  <text x="612" y="384" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">chronos.toml • OnceLock • mutate --changed</text>
 
   <!-- Box 3C: Blast-Radius Engine (Focal #2) -->
   <rect x="768" y="328" width="296" height="72" rx="6" fill="#fdf1ec" stroke="#eb6c36" stroke-width="1.4"/>
@@ -125,7 +125,7 @@
   <rect x="682" y="443" width="44" height="13" rx="2" fill="none" stroke="rgba(45,49,66,0.4)" stroke-width="0.8"/>
   <text x="704" y="452.5" fill="#2d3142" font-size="8" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">CLI/UI</text>
   <text x="855" y="473" fill="#2d3142" font-size="13" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">chronos CLI &amp; VS Code HUD Extension</text>
-  <text x="855" y="490" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">index • apply-plan • verify --changed • diff</text>
+  <text x="855" y="490" fill="#4f5d75" font-size="9.5" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">check • coverage • mutate --changed • diff</text>
 
   <!-- Bottom Legend Strip -->
   <line x1="40" y1="516" x2="1080" y2="516" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>

@@ -240,26 +240,29 @@ fn append_build_commands(out: &mut String, workspace: &Path) {
         out.push_str(&format!("- **{label}:** `{cmd}`\n"));
     }
     out.push_str("- **Streaming Parallel Index & Optional SCIP Ingest (`chronos index`):** `chronos index` (add `--scip <index.scip>` for compiler-exact call edges)\n");
-    out.push_str("- **Read-Only SQLite WAL/FTS5 Graph Query (`chronos query`):** `chronos query \"SELECT name, file, transitive_loop_depth FROM nodes WHERE transitive_loop_depth >= 2 ORDER BY transitive_loop_depth DESC LIMIT 20\"`\n");
+    out.push_str("- **Read-Only SQLite v4 WAL/FTS5 Graph Query (`chronos query`):** `chronos query \"SELECT name, file, transitive_loop_depth FROM nodes WHERE transitive_loop_depth >= 2 ORDER BY transitive_loop_depth DESC LIMIT 20\"`\n");
     out.push_str("- **1-Call Subagent Context (`chronos explore`):** `chronos explore \"<query>\" --workspace .`\n");
-    out.push_str("- **Transactional Multi-File Patch Plan (`chronos apply-plan`):** `chronos apply-plan <plan.json> --json` (atomic staged edits + 4-gate post-edit quality delta)\n");
+    out.push_str("- **Architecture Policy Gate (`chronos check`):** `chronos check --ci --json` (validates `chronos.toml` layer boundaries, forbidden imports, and thresholds — `CHRONOS007`–`009`)\n");
+    out.push_str("- **Freshness-Checked Coverage Hydration (`chronos coverage`):** `chronos coverage <lcov|llvm-cov|cobertura|istanbul> --json` (persists `content_hash`-verified coverage to SQLite `v4`)\n");
+    out.push_str("- **Transactional Multi-File Patch Plan (`chronos apply-plan`):** `chronos apply-plan <plan.json> --json` (atomic staged edits + 5-gate post-edit quality delta: syntax, contract, orphans, complexity, policy)\n");
     out.push_str("- **Risk-Tiered Post-Edit Verification (`chronos verify`):** `chronos verify --changed --json` (graph-traced test selection + zero-shell runner + `residual_unknowns`)\n");
-    out.push_str("- **5D Git Diff Blast-Radius Gate (CI / Pre-PR):** `chronos diff --staged --json --ci`\n");
+    out.push_str("- **Diff-Scoped CST Super-Mutant Gate (`chronos mutate`):** `chronos mutate --changed --json` (expression-only `OnceLock` Super-Mutant testing on changed non-test hunks)\n");
+    out.push_str("- **5D Git Diff Blast-Radius & Policy Gate (CI / Pre-PR):** `chronos diff --staged --coverage <path> --policy-config chronos.toml --json --ci` (`CHRONOS001`–`009`)\n");
     out.push_str("- **Refresh Multi-Agent Context Files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`):** `chronos init --client all --with-hooks`\n\n");
 }
 
 fn append_4_step_protocol(out: &mut String) {
     out.push_str(
-        "1. **Locate & Read Without Context Bloat:** Call `chronos_explore` (1-call BM25 + verbatim snippets + verification surfaces + 4-angle audit), `chronos_get_architecture`, `chronos_search_graph`, `chronos_get_snippet`, or `chronos_query_graph` (7-layer sandboxed read-only SQLite WAL/FTS5 SQL over `nodes`, `edges`, `fts_nodes`, `co_changes`, `file_hashes`, `schema_meta`) instead of dumping entire files.\n",
+        "1. **Locate & Read Without Context Bloat:** Call `chronos_explore` (1-call BM25 + verbatim snippets + verification surfaces + 4-angle audit), `chronos_get_architecture`, `chronos_search_graph`, `chronos_get_snippet`, or `chronos_query_graph` (7-layer sandboxed read-only SQLite `v4` WAL/FTS5 SQL over `nodes` [incl. 5 coverage cols], `edges`, `file_imports`, `file_coverage`, `fts_nodes`, `co_changes`, `file_hashes`, `schema_meta`) instead of dumping entire files. Server exposes **15 canonical MCP tools** (**12 `--readonly`**).\n",
     );
     out.push_str(
-        "2. **Pre-Edit Blast-Radius Check:** Before modifying any function listed in **High-Centrality Hubs** below, call `chronos_blast_radius` (`symbol_name`, `contract_breaking`) to inspect transitive callers, `verification_surfaces`, `structured_findings` (`failure_scenario`), 95% confidence bounds, and Git co-change partners.\n",
+        "2. **Pre-Edit Blast-Radius & Policy Check:** Before modifying any function listed in **High-Centrality Hubs** below, call `chronos_blast_radius` (`symbol_name`, `contract_breaking`) to inspect transitive callers, `verification_surfaces`, `structured_findings` (`failure_scenario`), 95% confidence bounds, and Git co-change partners.\n",
     );
     out.push_str(
-        "3. **Atomic Patch Plans, Contract Broker & 4-Angle Review Gate:** For multi-file edits, prefer `chronos_apply_plan` (`dry_run: true` preview then atomic apply with the 4-gate post-edit quality delta: syntax, contract, orphans, complexity). After editing public signatures or routes, call `chronos_contract_status` and `chronos_analyze_file` (`detail: \"complete\"`) to drain breaking-change alerts and 4-angle review diagnostics (`Reuse`, `Efficiency`, `Simplification`, `Altitude`).\n",
+        "3. **Atomic Patch Plans, Contract Broker, Policy & 4-Angle Review Gate:** For multi-file edits, prefer `chronos_apply_plan` (`dry_run: true` preview then atomic apply with the 5-gate post-edit quality delta: syntax, contract, orphans, complexity, `chronos.toml` policy) or `chronos_edit_symbol` (Stage 2.5 policy delta). After editing public signatures or routes, call `chronos_contract_status`, `chronos_analyze_file` (`detail: \"complete\"` for 4-angle diagnostics + `policy_violations`), or `chronos check --ci --json` (`CHRONOS007`–`009`).\n",
     );
     out.push_str(
-        "4. **Risk-Tiered Test & Super-Mutant Verification Gate:** Run `chronos verify --changed --json` for graph-traced test execution with explicit `residual_unknowns`, and before finalizing a PR on critical logic run `chronos_mutation_gate` (`file_path`) to verify unit tests kill synthetic code mutants.\n\n",
+        "4. **Coverage, Risk-Tiered Test & Super-Mutant Verification Gate:** Hydrate fresh coverage via `chronos coverage <report>` or `chronos_hydrate_telemetry`, run `chronos verify --changed --json` for graph-traced test execution with explicit `residual_unknowns`, and before finalizing a PR on critical logic run `chronos mutate --changed --json` or `chronos_mutation_gate` (`file_path`).\n\n",
     );
 }
 

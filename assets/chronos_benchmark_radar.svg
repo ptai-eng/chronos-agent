@@ -42,13 +42,13 @@
 
   <!-- Axis Labels -->
   <text x="335" y="116" fill="#2d3142" font-size="11.5" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="middle">1. Polyglot Graph + SCIP &amp; LSP</text>
-  <text x="335" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">7 Langs • SQLite WAL/FTS5 • SCIP + LSP</text>
+  <text x="335" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="middle">7 Langs • SQLite v4 • file_imports • SCIP</text>
 
-  <text x="480" y="248" fill="#2d3142" font-size="11.5" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="start">2. AST Edit &amp; Edge Refactor</text>
-  <text x="480" y="264" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="start">Patch Plans • 4-Gate Delta • Verify</text>
+  <text x="480" y="248" fill="#2d3142" font-size="11.5" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="start">2. AST Edit &amp; Policy Governance</text>
+  <text x="480" y="264" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="start">chronos.toml • 5-Gate Delta • Verify</text>
 
-  <text x="430" y="432" fill="#2d3142" font-size="11.5" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="start">3. Super-Mutant &amp; Rhai Sandbox</text>
-  <text x="430" y="448" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="start">Single-Compile • 50k Ops Cap • CI Gate</text>
+  <text x="430" y="432" fill="#2d3142" font-size="11.5" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="start">3. CST Super-Mutant &amp; Coverage</text>
+  <text x="430" y="448" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="start">OnceLock • Fresh Hash • mutate --changed</text>
 
   <text x="240" y="432" fill="#2d3142" font-size="11.5" font-weight="600" font-family="-apple-system, 'Geist', sans-serif" text-anchor="end">4. 5D Blast-Radius &amp; Git Coupling</text>
   <text x="240" y="448" fill="#4f5d75" font-size="9" font-family="'Geist Mono', Consolas, monospace" text-anchor="end">Co-Changes • Reverse-BFS • CI Bounds</text>
@@ -66,7 +66,7 @@
   <text x="744" y="180" fill="#2d3142" font-size="14" font-weight="600" font-family="-apple-system, 'Geist', sans-serif">CHRONOS-AGENT</text>
   <text x="1056" y="180" fill="#eb6c36" font-size="13" font-weight="600" font-family="'Geist Mono', Consolas, monospace" text-anchor="end">-69% to -72% Tok</text>
   <text x="744" y="200" fill="#4f5d75" font-size="10.5" font-family="-apple-system, 'Geist', sans-serif">TS -72.0% (5.2ms) • Py -69.4% (4.0ms) • Rs -71.9% (3.6ms)</text>
-  <text x="744" y="216" fill="#4f5d75" font-size="10.5" font-family="-apple-system, 'Geist', sans-serif">3x–4x fewer calls • 15 MCP tools • 4-gate delta + verify</text>
+  <text x="744" y="216" fill="#4f5d75" font-size="10.5" font-family="-apple-system, 'Geist', sans-serif">3x–4x fewer calls • 15 MCP tools • 5-gate policy + mutate</text>
 
   <line x1="720" y1="236" x2="1056" y2="236" stroke="rgba(45,49,66,0.08)" stroke-width="1"/>
 

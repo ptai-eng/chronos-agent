@@ -46,14 +46,14 @@
   <line x1="36" y1="320" x2="284" y2="320" stroke="#262936" stroke-width="1"/>
   <text x="36" y="344" fill="#eb6c36" font-size="9" font-weight="600" font-family="'Geist Mono', Consolas, monospace" letter-spacing="0.12em">PRE-TOOL CONTRACT GATE</text>
   <rect x="36" y="356" width="248" height="60" rx="4" fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
-  <text x="48" y="376" fill="#eb6c36" font-size="10" font-weight="600" font-family="'Geist Mono', Consolas, monospace">! SIGNATURE DRIFT DETECTED</text>
+  <text x="48" y="376" fill="#eb6c36" font-size="10" font-weight="600" font-family="'Geist Mono', Consolas, monospace">! POLICY CHRONOS007 + DRIFT</text>
   <text x="48" y="394" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">validatePayment(orderId, currency)</text>
-  <text x="48" y="408" fill="#8b92a5" font-size="9" font-family="'Geist Mono', Consolas, monospace">3 callers in src/routes/checkout.ts</text>
+  <text x="48" y="408" fill="#8b92a5" font-size="9" font-family="'Geist Mono', Consolas, monospace">3 callers • coverage fresh (SQLite v4)</text>
 
   <line x1="36" y1="432" x2="284" y2="432" stroke="#262936" stroke-width="1"/>
   <text x="36" y="456" fill="#8b92a5" font-size="9" font-weight="600" font-family="'Geist Mono', Consolas, monospace" letter-spacing="0.12em">SANDBOX ISOLATION</text>
   <text x="36" y="476" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">node_modules -&gt; Junction Linked</text>
-  <text x="36" y="494" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">graph.db WAL -&gt; 1,110 nodes / 4,109 edges</text>
+  <text x="36" y="494" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">SQLite v4 -&gt; file_imports + file_coverage</text>
   <text x="36" y="512" fill="#8b92a5" font-size="9" font-family="'Geist Mono', Consolas, monospace">_meta.provenance.untrusted_content = true</text>
 
   <!-- Center Panel: Interactive Blast-Radius Dependency Topology -->
@@ -139,7 +139,7 @@
 
   <line x1="844" y1="220" x2="1084" y2="220" stroke="#262936" stroke-width="1"/>
   <text x="844" y="244" fill="#eb6c36" font-size="9" font-weight="600" font-family="'Geist Mono', Consolas, monospace" letter-spacing="0.12em">GIT DIFF CI GATE</text>
-  <text x="844" y="268" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">$ chronos diff --staged --ci</text>
+  <text x="844" y="268" fill="#d1d5db" font-size="9.5" font-family="'Geist Mono', Consolas, monospace">$ chronos check --ci &amp;&amp; mutate</text>
   <text x="844" y="290" fill="#ff5f56" font-size="9.5" font-weight="600" font-family="'Geist Mono', Consolas, monospace">BLOCKED (exit code 1)</text>
   <text x="844" y="310" fill="#8b92a5" font-size="9" font-family="'Geist Mono', Consolas, monospace">AST span match: L42..L45</text>
   <text x="844" y="328" fill="#8b92a5" font-size="9" font-family="'Geist Mono', Consolas, monospace">Run: order.spec.ts (2 tests)</text>

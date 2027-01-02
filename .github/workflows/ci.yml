@@ -94,6 +94,28 @@ jobs:
           print(f"verify --dry-run OK: status={payload.get('status')} source={prov.get('source')}")
           PY
 
+      - name: Verify chronos check --ci and chronos mutate --changed --dry-run provenance contracts
+        if: matrix.run_surface_checks
+        run: |
+          set -euo pipefail
+          cargo run --bin chronos -- check --ci --json > /tmp/check_ci.json
+          cargo run --bin chronos -- mutate --changed --base HEAD~1 --head HEAD --dry-run --json > /tmp/mutate_dry_run.json
+          python3 - <<'PY'
+          import json
+
+          check = json.load(open('/tmp/check_ci.json', encoding='utf-8'))
+          check_prov = check.get('_meta', {}).get('provenance', {})
+          assert check_prov.get('untrusted_content') is True, f"check expected untrusted_content=True, got {check_prov!r}"
+          assert check.get('exit_code') == 0, f"check expected exit_code=0 without chronos.toml, got {check.get('exit_code')!r}"
+          print(f"check --ci OK: policy_loaded={check.get('policy_loaded')} exit_code={check.get('exit_code')}")
+
+          mut = json.load(open('/tmp/mutate_dry_run.json', encoding='utf-8'))
+          mut_prov = mut.get('_meta', {}).get('provenance', {})
+          assert mut_prov.get('untrusted_content') is True, f"mutate expected untrusted_content=True, got {mut_prov!r}"
+          assert mut.get('exit_code') == 0, f"mutate --dry-run expected exit_code=0, got {mut.get('exit_code')!r}"
+          print(f"mutate --changed --dry-run OK: status={mut.get('status')} exit_code={mut.get('exit_code')}")
+          PY
+
       - name: Validate OASIS SARIF 2.1.0 & <2MB Offline HTML Export
         if: matrix.run_surface_checks
         run: |

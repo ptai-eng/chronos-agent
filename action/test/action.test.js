@@ -474,6 +474,82 @@ test('Fork PR and HTTP 403 gracefully fall back to GITHUB_STEP_SUMMARY without f
   }
 });
 
+test('optional coverage-path and policy-config pass flags only when non-empty and block injection', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'chronos-opt-'));
+  const jsonPath = path.join(tmp, 'diff.json');
+  const mdPath = path.join(tmp, 'diff.md');
+  const sarifPath = path.join(tmp, 'diff.sarif');
+  const htmlPath = path.join(tmp, 'diff.html');
+  const captured = [];
+
+  const captureExec = (_bin, args) => {
+    captured.push(args);
+    fs.writeFileSync(jsonPath, JSON.stringify(sampleDiffPayload()));
+    fs.writeFileSync(mdPath, '# md');
+    fs.writeFileSync(sarifPath, JSON.stringify({ version: '2.1.0', runs: [] }));
+    fs.writeFileSync(htmlPath, '<!DOCTYPE html>');
+  };
+
+  try {
+    // Omitted (empty / whitespace) -> neither flag emitted
+    action.invokeChronosDiff({
+      binPath: '/fake/chronos',
+      workspaceDir: tmp,
+      failOn: 'none',
+      minCochange: 60,
+      coveragePath: '   ',
+      policyConfig: '',
+      jsonPath,
+      markdownPath: mdPath,
+      sarifPath,
+      htmlPath,
+      execImpl: captureExec,
+    });
+    assert.equal(captured[0].includes('--coverage'), false);
+    assert.equal(captured[0].includes('--policy-config'), false);
+
+    // Provided via run() env inputs -> both flags forwarded cleanly
+    const outDir = path.join(tmp, 'out');
+    await action.run({
+      chronosBin: '/fake/chronos',
+      skipGitHistory: true,
+      outputDir: outDir,
+      execImpl: (_bin, args) => {
+        captured.push(args);
+        fs.writeFileSync(args[args.indexOf('--json-out') + 1], JSON.stringify(sampleDiffPayload()));
+        fs.writeFileSync(args[args.indexOf('--markdown-out') + 1], '# md');
+        fs.writeFileSync(args[args.indexOf('--sarif-out') + 1], JSON.stringify({ version: '2.1.0', runs: [] }));
+        fs.writeFileSync(args[args.indexOf('--html-out') + 1], '<!DOCTYPE html>');
+      },
+      artifactClient: { uploadArtifact: async () => ({ id: 3 }) },
+      event: {},
+      env: {
+        GITHUB_WORKSPACE: tmp,
+        INPUT_VERSION: 'v2.2.0',
+        'INPUT_FAIL-ON': 'none',
+        'INPUT_UPLOAD-SARIF': 'false',
+        'INPUT_COMMENT': 'false',
+        'INPUT_COVERAGE-PATH': 'coverage/lcov.info',
+        'INPUT_POLICY-CONFIG': 'chronos.toml',
+      },
+    });
+    assert.equal(captured[1][captured[1].indexOf('--coverage') + 1], 'coverage/lcov.info');
+    assert.equal(captured[1][captured[1].indexOf('--policy-config') + 1], 'chronos.toml');
+
+    // Leading '-' and control characters rejected
+    assert.throws(
+      () => action.validateOptionalPathInput('--evil-flag', 'coverage-path'),
+      /must not start with '-'/
+    );
+    assert.throws(
+      () => action.validateOptionalPathInput('a\nb', 'policy-config'),
+      /control characters/
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('dist/index.js bundle exists and matches fresh esbuild output byte-for-byte', () => {
   const committedDist = path.join(ACTION_ROOT, 'dist', 'index.js');
   assert.ok(fs.existsSync(committedDist), 'action/dist/index.js must be built and committed');

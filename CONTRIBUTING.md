@@ -14,8 +14,9 @@ Thanks for helping improve CHRONOS-AGENT.
 # Run the full workspace test suite (recommended -j 4 concurrency on 8-core machines)
 cargo test --workspace -j 4
 
-# Run SQLite GraphStore, 7-layer read-only SQL sandbox, and migration gates
-cargo test -p chronos-core --test store_equivalence_test --test sqlite_sandbox_test --test store_migration_test
+# Run SQLite v4 GraphStore, 7-layer read-only SQL sandbox, migration, policy & coverage E2E gates
+cargo test -p chronos-core --test store_equivalence_test --test sqlite_sandbox_test --test store_migration_test --test policy_coverage_test
+cargo test -p chronos-cli --test v22_policy_mutate_e2e -- --test-threads=1
 
 # Verify all 3 Cargo feature configurations (default, --no-default-features, --all-features)
 cargo clippy --workspace --all-targets -- -D warnings
@@ -27,6 +28,10 @@ cargo build -p chronos-cli -p chronos-mcp -j 4
 
 # Index a workspace into .chronos/graph.db (optionally overlaying repeatable SCIP indexes)
 cargo run --bin chronos -- index --workspace . --scip path/to/index.scip
+
+# Smoke-check architecture policy, coverage hydration & dry-run changed-hunk mutation
+cargo run --bin chronos -- check --ci --json
+cargo run --bin chronos -- mutate --changed --base HEAD~1 --head HEAD --dry-run --json
 
 # Verify cross-manifest & bundled action version parity
 uv run --python 3.12 python scripts/check_version_sync.py

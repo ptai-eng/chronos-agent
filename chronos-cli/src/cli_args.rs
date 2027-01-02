@@ -13,12 +13,15 @@ use std::path::PathBuf;
     about = "CHRONOS-AGENT CLI — 5D Code Graph for AI coding agents",
     long_about = r#"CHRONOS gives AI coding agents runtime sensation:
 
-  chronos diff --base main — PR blast-radius (Markdown, JSON, SARIF 2.1.0, HTML)
-  chronos apply-plan <f>   — Atomic multi-file patch plan + 4-gate quality delta
+  chronos diff --base main — PR blast-radius & policy (JSON, MD, SARIF CHRONOS001-009, HTML)
+  chronos check --ci       — chronos.toml layer, forbidden-import & threshold gate
+  chronos coverage <file>  — Hydrate fresh lcov/llvm-cov/cobertura/istanbul to SQLite v4
+  chronos apply-plan <f>   — Atomic multi-file patch plan + 5-gate quality delta
   chronos verify --changed — Risk-tiered test gate with coverage provenance
+  chronos mutate --changed — Diff-scoped CST OnceLock Super-Mutant gate
   chronos audit / export   — Mutation + blast-radius audit / offline HTML (< 2 MB)
   chronos glance / graph   — 30s impact summary / 5D graph queries & hotspots
-  chronos mcp              — Print MCP server startup command (15 tools)
+  chronos mcp              — Print MCP server startup command (15 canonical / 12 --readonly)
 
 Designed for: Antigravity · Cursor · Codex · OpenCode · Claude · Cline · Windsurf · Continue · Zed"#
 )]

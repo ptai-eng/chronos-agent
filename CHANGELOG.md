@@ -2,6 +2,30 @@
 
 All notable changes to **CHRONOS-AGENT** are documented in this file.
 
+## [2.2.0] - 2027-01-02
+
+### Added
+- **Architecture Governance Engine (`chronos-core/src/policy/`, `chronos check`, Gate 5 & Stage 2.5):** Added strict `chronos.toml` (`schema_version = 1`, `deny_unknown_fields`, `globset` linear-time globs, `<= 256 KiB` cap, intermediate symlink/reparse validation, canonical workspace containment) enforcing layer boundaries with exact `PolicyEdgePath` (`Imports` + `Calls`, optional BFS `transitive = true`), raw + resolved `forbidden_imports`, and complexity/fan-in/fan-out/loop/coverage thresholds (`min_line_coverage_pct` skips unhydrated/stale files with `residual_unknowns`). Wired into `chronos check` (exit `0`/`1`/`2`), `chronos diff`/SARIF (`CHRONOS007`–`009`), `chronos_analyze_file` (#6 `policy_violations`), `chronos_apply_plan` (Gate 5), and `chronos_edit_symbol` (Stage 2.5) using line-shift-invariant delta keys plus 1-hop untouched callee `fan_in` checks.
+- **SQLite `v4` Schema, `EdgeKind::Imports` & `pending_import_refs` (`chronos-core/src/graph/`):** Bumped `GRAPH_SCHEMA_VERSION` `3 -> 4` (writable auto-rebuild, `--readonly` transparent `:memory:` fallback via `session.rs::open_store_if_allowed`). Added `ImportRef.line` across all 5 parser files, `graph/import_resolver.rs` emitting real `EdgeKind::Imports` edges with `pending_import_refs` retry for late-created/recreated targets, `file_imports` and `file_coverage` tables (allowlisted in `sqlite_query.rs::ALLOWED_TABLES`), and 5 lossless `nodes` coverage columns matching `NodeCoverageSnapshot` 1:1.
+- **Freshness-Checked 4-Format Coverage Hydration (`chronos-core/src/coverage/`, `chronos coverage`):** Added auto-detected `lcov` (multi-`TN:`), `llvm-cov` JSON (segments), XXE-hardened `cobertura` XML (hard-rejecting `<!DOCTYPE`/`<!ENTITY`, `<= 64 MiB`), and `istanbul` JSON parsers with 4-tier CI path matching and ambiguity `residual_unknowns`. Stamped `file_coverage.content_hash` (`xxHash64`), evicted coverage on delta re-index, ignored stale records as `None` + `residual_unknowns`, and auto-routed coverage files inside `chronos_hydrate_telemetry` (#10) and `chronos diff --coverage`.
+- **CST-Aware Single-Build `chronos mutate --changed` (`chronos-core/src/mutation/`):** Added expression-position-only Tree-sitter mutators (Rust, TS/JS, Python; skipping patterns, TS types, `const fn`, loop conditions, strings, comments, tests; numeric-guarded `+`/`-`), `OnceLock` Rust Super-Mutant env caching, warm `.chronos/mutant-target` direct test binary execution, `O(log M)` compile-error bisection, freshness-checked `0`-hit `Uncovered` skips, `--dry-run` (exit `0`, 0 builds), `executed_mutation_score` / `effective_mutation_score`, and explicit exit codes `0/1/2`.
+- **Backward-Compatible GitHub Action Inputs (`action/`):** Added optional `coverage-path` and `policy-config` inputs to `action/action.yml` & `action/src/index.js` (with flag-injection / control-character guards), forwarded only when non-empty, plus unit tests and rebuilt `action/dist/index.js`.
+
+### Fixed & Hardened
+- **Mutation Watchdog, Sandbox & MCP #8 Hardening:** Fixed spawn-error false kills (`RunnerError` never counts as `Killed`; `MutationScores::compute` and `finalize_report` zero scores on `RunnerError`/`BaselineFailed`), added `kill_on_drop(true)` and `64 KiB` output caps, skipped `.chronos/` in sandboxes with nested dep-dir `Drop` detach, enforced deterministic Windows symlink → validated `cmd /D /C mklink /J` → `<= 32 MiB` copy → `RunnerError` policy, moved CLI log output to `stderr` so `--json` stdout parses cleanly, and hardened `chronos_mutation_gate` (#8) with workspace containment and zero `split_whitespace()`.
+- **ADR-005 Pre-Splits & Lean Deps (`ADR-003`):** Pre-split `graph/schema.rs` → `schema_types.rs`, `chronos-cli/src/main.rs` → `cli_args.rs`, `mutation/operators.rs` → `operators/{mod,cst_mutator,super_mutant,tests}.rs`, and `symbol_editor.rs` tests (all touched `.rs` files `< 800` LOC). Added only `globset = "0.4"` (0 new lockfile crates) and pure-Rust `toml = { version = "0.8", default-features = false, features = ["parse"] }`; zero XML/C/C++ crates.
+
+### Measured Verification (`T6` — Windows 11 x64)
+- **Workspace Test Suite:** **340 passed; 0 failed; 0 ignored** (`chronos-core` 296, `chronos-cli` 24, `chronos-mcp` 14, `chronos-eval` 6), **0 Clippy warnings**, **15 canonical / 12 `--readonly`** MCP tools (`ADR-004`).
+- **Warm-Cache `chronos mutate --changed` Overhead (`v22_policy_mutate_e2e --test-threads=1`):**
+  - Rust post-edit warm-deps: **`1.073x`** (`baseline=206ms`, `sandbox=2ms`, `compile=215ms`, `exec=4ms`, `total=543ms`, `killed=1/1`).
+  - Python (`pytest`): **`1.221x`** (`baseline=294ms`, `sandbox=4ms`, `compile=0ms`, `exec=355ms`, `total=741ms`, `killed=2/2`).
+  - JS (`node:test` Jest shim): **`1.110x`** (`baseline=91ms`, `sandbox=5ms`, `compile=0ms`, `exec=96ms`, `total=282ms`, `killed=2/2`).
+- **Known Honest Caveats:** Rust unchanged 0-compile baseline vs. 1 sandbox `rustc` measures **`5.575x`** (`baseline=40ms`, `compile=217ms`, `total=379ms`); `plan_js` recognizes `vitest`/`jest` runners only (plain `node --test` reports `unverified`, exit `2` with `--fail-on-unverified`); `chronos diff` evicts stale `file_coverage` on re-index so `line_coverage_pct` becomes `null` rather than misleadingly reporting `0%`.
+
+### Changed
+- **Surface Sync & CI:** Bumped all 9 version-synced release surfaces (`Cargo.toml`, `npm/chronos-mcp/package.json`, `chronos-vscode/package.json`, `server.json`, `Dockerfile`, `action/action.yml`, `action/package.json`, `action/src/index.js`, `action/dist/index.js`) to `2.2.0`; refreshed `Cargo.lock`, `action/package-lock.json`, agent templates, `README.md`, 4 `assets/*.svg`, `SECURITY.md`, `CONTRIBUTING.md`, `integrations/INTEGRATIONS.md`, `action/README.md`, and `.github/workflows/ci.yml` (adding `chronos check --ci --json` and `chronos mutate --changed --base HEAD~1 --head HEAD --dry-run --json` provenance checks). Direct publishing to **npm** and **VS Code Marketplace** remains paused at `v1.8.2`.
+
 ## [2.1.0] - 2026-12-27
 
 ### Added

@@ -76,6 +76,18 @@ function validateMinCochange(raw) {
   return parsed;
 }
 
+function validateOptionalPathInput(raw, label) {
+  const val = String(raw ?? '').trim();
+  if (!val) return '';
+  if (/[\0\r\n]/.test(val)) {
+    throw new Error(`Invalid ${label}: contains control characters.`);
+  }
+  if (val.startsWith('-')) {
+    throw new Error(`Invalid ${label} '${val}': path must not start with '-'.`);
+  }
+  return val;
+}
+
 function loadEventPayload(env = process.env) {
   if (!env.GITHUB_EVENT_PATH || !fs.existsSync(env.GITHUB_EVENT_PATH)) {
     return {};
@@ -133,6 +145,8 @@ function invokeChronosDiff({
   headSha,
   failOn,
   minCochange,
+  coveragePath,
+  policyConfig,
   jsonPath,
   markdownPath,
   sarifPath,
@@ -156,6 +170,15 @@ function invokeChronosDiff({
     '--min-cochange',
     String(minCochange),
   ];
+
+  const safeCoverage = validateOptionalPathInput(coveragePath, 'coverage-path');
+  if (safeCoverage) {
+    args.push('--coverage', safeCoverage);
+  }
+  const safePolicy = validateOptionalPathInput(policyConfig, 'policy-config');
+  if (safePolicy) {
+    args.push('--policy-config', safePolicy);
+  }
 
   if (baseSha && headSha) {
     args.push('--base', validateSha(baseSha, 'base'), '--head', validateSha(headSha, 'head'));
@@ -182,13 +205,15 @@ function invokeChronosDiff({
 
 async function run(deps = {}) {
   const env = deps.env || process.env;
-  const version = validateVersion(getInput('version', env) || 'v2.1.0');
+  const version = validateVersion(getInput('version', env) || 'v2.2.0');
   const failOn = validateFailOn(getInput('fail-on', env) || 'none');
   const minCochange = validateMinCochange(getInput('min-cochange', env) || '60');
   const wantSarif = parseBool(getInput('upload-sarif', env), true);
   const wantArtifact = parseBool(getInput('html-artifact', env), true);
   const wantComment = parseBool(getInput('comment', env), true);
   const workDirInput = getInput('working-directory', env) || '.';
+  const coveragePath = validateOptionalPathInput(getInput('coverage-path', env), 'coverage-path');
+  const policyConfig = validateOptionalPathInput(getInput('policy-config', env), 'policy-config');
   const token = getInput('github-token', env) || env.GITHUB_TOKEN || '';
 
   const workspaceRoot = path.resolve(env.GITHUB_WORKSPACE || process.cwd());
@@ -231,6 +256,8 @@ async function run(deps = {}) {
     headSha,
     failOn,
     minCochange,
+    coveragePath,
+    policyConfig,
     jsonPath,
     markdownPath,
     sarifPath,
@@ -347,6 +374,7 @@ module.exports = {
   validateSha,
   validateFailOn,
   validateMinCochange,
+  validateOptionalPathInput,
   detectForkPr,
   invokeChronosDiff,
 };
