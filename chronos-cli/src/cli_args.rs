@@ -380,6 +380,8 @@ pub(crate) enum Commands {
     },
     /// Run targeted epistemic verification on changed symbols via graph-traced tests
     Verify(Box<commands::verify::VerifyArgs>),
+    /// Run diff-scoped CST-aware OnceLock Super-Mutant testing on changed hunks
+    Mutate(Box<commands::mutate::MutateArgs>),
     /// Preview or apply a transactional multi-file patch plan atomically
     ApplyPlan(Box<commands::apply_plan::ApplyPlanArgs>),
     /// Zero-latency (<20ms), fail-open lifecycle hook handler

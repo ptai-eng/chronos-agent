@@ -135,6 +135,16 @@ fn dispatch_command(command: Commands, workspace: PathBuf) -> Result<()> {
                 }
             }
         }
+        Commands::Mutate(args) => {
+            match run_async_i32(Box::pin(commands::mutate::run(workspace, *args))) {
+                Ok(0) => Ok(()),
+                Ok(code) => std::process::exit(code),
+                Err(e) => {
+                    eprintln!("❌ {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
         Commands::ApplyPlan(args) => match commands::apply_plan::run(workspace, *args) {
             Ok(0) => Ok(()),
             Ok(c) => std::process::exit(c),

@@ -1,18 +1,15 @@
-//! # Graph-Guided Test Selector
+//! # Graph-Guided Test Selector (Delegating to `verify::selector`)
 //!
-//! Uses the 4D Knowledge Graph to select ONLY the tests that actually
-//! exercise the mutated code path.
-//!
-//! ## Key insight
-//! Instead of running the full test suite for each mutant (O(n*tests)),
-//! we trace backwards through the call graph to find the minimal set
-//! of tests that call the mutated function. This reduces test execution
-//! from minutes to seconds.
+//! Preserves the `select_covering_tests` API while reusing `v2.1.0`'s hardened
+//! multi-tier `verify::selector::select_tests_for_symbols` (uncapped Tier 1
+//! `graph_traced`, Tier 2a `inline_test`, Tier 2b file-stem `filename_fallback`,
+//! and Tier 2c `co_change_fallback`).
 
-use crate::graph::schema::{ChronosGraph, NodeId, NodeKind};
+use crate::graph::schema::{ChronosGraph, NodeId};
+use crate::verify::selector::{select_tests_for_symbols, ChangedSymbolRef, SelectionTier};
 use tracing::debug;
 
-/// Result of test selection for a specific mutant target
+/// Result of test selection for a specific mutant target.
 #[derive(Debug)]
 pub struct TestSelection {
     pub target_node_id: NodeId,
@@ -30,97 +27,77 @@ pub struct SelectedTest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SelectionStrategy {
-    /// Found tests via 4D graph traversal (precise)
+    /// Found tests via 4D graph traversal (precise).
     GraphTraced,
-    /// Fell back to filename-based heuristic (module name matching)
+    /// Fell back to inline test, file-stem match, or co-change partner.
     FilenameFallback,
-    /// No coverage information — must run all tests
+    /// No covering tests discovered.
     RunAll,
 }
 
-/// Select the minimal set of test cases that cover a target function.
-///
-/// Strategy:
-/// 1. Try graph traversal: walk inbound CALLS edges to find TestCase nodes
-/// 2. Fallback: look for test files matching the source file's module name
-/// 3. Last resort: indicate RunAll
+/// Select the minimal set of test cases that cover a target symbol using `verify::selector`.
 pub fn select_covering_tests(
     graph: &ChronosGraph,
     target_id: &NodeId,
     max_tests: usize,
 ) -> TestSelection {
-    // Strategy 1: Graph traversal
-    let covering_tests = graph.find_covering_tests(target_id);
-
-    if !covering_tests.is_empty() {
-        let selected: Vec<SelectedTest> = covering_tests
-            .into_iter()
-            .take(max_tests)
-            .map(|n| SelectedTest {
-                test_name: n.name.clone(),
-                test_file: n.location.file.to_string_lossy().to_string(),
-                test_line: n.location.start_line,
-                coverage_confidence: 0.9, // High confidence via graph
-            })
-            .collect();
-
-        debug!(
-            "Graph-guided selection: {} tests for {:?}",
-            selected.len(),
-            target_id
-        );
-
+    let Some(node) = graph.get_node(target_id) else {
         return TestSelection {
             target_node_id: target_id.clone(),
-            selected_tests: selected,
-            selection_strategy: SelectionStrategy::GraphTraced,
+            selected_tests: Vec::new(),
+            selection_strategy: SelectionStrategy::RunAll,
+        };
+    };
+
+    let sym = ChangedSymbolRef {
+        node_id: node.id.clone(),
+        name: node.name.clone(),
+        qualified_name: node.qualified_name.clone(),
+        file: node.location.file.to_string_lossy().replace('\\', "/"),
+        start_line: node.location.start_line,
+        end_line: node.location.end_line,
+        kind: node.kind.clone(),
+    };
+
+    let plan = select_tests_for_symbols(graph, &[sym], Some(max_tests));
+    if plan.selected_tests.is_empty() {
+        debug!("No coverage found for {:?} — RunAll", target_id);
+        return TestSelection {
+            target_node_id: target_id.clone(),
+            selected_tests: Vec::new(),
+            selection_strategy: SelectionStrategy::RunAll,
         };
     }
 
-    // Strategy 2: Look at all test nodes and find those with likely coverage
-    // based on naming heuristics (e.g., "user.test.ts" covers "user.ts" functions)
-    let target_name = graph.get_node(target_id)
-        .map(|n| n.name.as_str())
-        .unwrap_or("")
-        .to_lowercase();
+    let has_tier1 = plan.selected_tests.iter().any(|t| t.tier == SelectionTier::GraphTraced);
+    let strategy = if has_tier1 {
+        SelectionStrategy::GraphTraced
+    } else {
+        SelectionStrategy::FilenameFallback
+    };
 
-    let test_nodes = graph.nodes_by_kind(&NodeKind::TestCase);
-    let fuzzy_matches: Vec<SelectedTest> = test_nodes
+    let selected: Vec<SelectedTest> = plan
+        .selected_tests
         .into_iter()
-        .filter(|n| {
-            let test_name_lower = n.name.to_lowercase();
-            let test_file_lower = n.location.file.to_string_lossy().to_lowercase();
-            // Match if test name or file mentions the target function name
-            test_name_lower.contains(&target_name) || test_file_lower.contains(&target_name)
-        })
-        .take(max_tests)
-        .map(|n| SelectedTest {
-            test_name: n.name.clone(),
-            test_file: n.location.file.to_string_lossy().to_string(),
-            test_line: n.location.start_line,
-            coverage_confidence: 0.5, // Lower confidence via name heuristic
+        .map(|t| SelectedTest {
+            test_name: t.test_name,
+            test_file: t.test_file,
+            test_line: t.test_line,
+            coverage_confidence: t.confidence,
         })
         .collect();
 
-    if !fuzzy_matches.is_empty() {
-        debug!(
-            "Filename heuristic: {} tests for {:?}",
-            fuzzy_matches.len(),
-            target_id
-        );
-        return TestSelection {
-            target_node_id: target_id.clone(),
-            selected_tests: fuzzy_matches,
-            selection_strategy: SelectionStrategy::FilenameFallback,
-        };
-    }
+    debug!(
+        "Selected {} tests ({:?}) for {:?}",
+        selected.len(),
+        strategy,
+        target_id
+    );
 
-    // Strategy 3: No coverage info, must run all
-    debug!("No coverage found for {:?} — will run all tests", target_id);
     TestSelection {
         target_node_id: target_id.clone(),
-        selected_tests: vec![],
-        selection_strategy: SelectionStrategy::RunAll,
+        selected_tests: selected,
+        selection_strategy: strategy,
     }
 }
 
@@ -131,8 +108,7 @@ mod tests {
 
     fn make_graph_with_test_coverage() -> (ChronosGraph, NodeId) {
         let mut graph = ChronosGraph::new();
-        
-        // Create function node
+
         let fn_id = NodeId::new("src/user.ts", "getUser", &NodeKind::Function);
         let fn_node = ChronosNode::new(
             fn_id.clone(),
@@ -143,8 +119,11 @@ mod tests {
         );
         graph.add_node(fn_node);
 
-        // Create test node
-        let test_id = NodeId::new("tests/user.test.ts", "it(should return user by id)", &NodeKind::TestCase);
+        let test_id = NodeId::new(
+            "tests/user.test.ts",
+            "it(should return user by id)",
+            &NodeKind::TestCase,
+        );
         let test_node = ChronosNode::new(
             test_id.clone(),
             NodeKind::TestCase,
@@ -154,9 +133,7 @@ mod tests {
         );
         graph.add_node(test_node);
 
-        // Create Tests edge: test → getUser
         graph.add_edge(&test_id, &fn_id, ChronosEdge::new(EdgeKind::Tests)).ok();
-
         (graph, fn_id)
     }
 
@@ -164,11 +141,9 @@ mod tests {
     fn test_graph_guided_selection() {
         let (graph, fn_id) = make_graph_with_test_coverage();
         let selection = select_covering_tests(&graph, &fn_id, 10);
-        
-        assert_eq!(selection.selection_strategy, SelectionStrategy::GraphTraced,
-            "Should use graph-guided selection when Tests edges exist");
-        assert!(!selection.selected_tests.is_empty(),
-            "Should find the covering test");
+
+        assert_eq!(selection.selection_strategy, SelectionStrategy::GraphTraced);
+        assert!(!selection.selected_tests.is_empty());
         assert!(selection.selected_tests[0].coverage_confidence > 0.8);
     }
 

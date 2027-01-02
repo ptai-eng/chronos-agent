@@ -1,31 +1,41 @@
-//! # Mutation Watchdog — In-Process Timeout Isolation
+//! # Hardened Mutation Watchdog — Timeout Isolation & Epistemic Verdicts
 //!
-//! Ratified spec: Use tokio::time::timeout (in-process) instead of spawning
-//! a child process per mutant. This avoids the 50-100ms Windows process
-//! spawn overhead while still protecting against runaway test execution.
-//!
-//! ## Test runner strategy
-//! For each mutant:
-//! 1. Write the mutated source to a temp file
-//! 2. Run the test command against it (Node.js/Jest/Vitest)
-//! 3. If test exits non-zero → mutant KILLED (test detected the bug)
-//! 4. If test exits zero → mutant SURVIVED (test missed the bug)
-//! 5. If timeout exceeded → mutant marked KILLED by timeout
+//! Enforces:
+//! - `kill_on_drop(true)` and explicit `child.kill().await` on timeout
+//! - UTF-8-safe `64 KiB` streaming output cap (reusing `verify::runner`)
+//! - Adaptive timeout `max(4 * baseline_ms, 5000)`
+//! - Spawn/runner errors produce `MutantVerdict::RunnerError` (`killed = false`), NEVER `Killed`
+//! - Zero hardcoded `npx --yes jest` default runner
 
+use crate::mutation::verdict::MutantVerdict;
+use crate::verify::runner::{utf8_safe_truncate_bytes, MAX_OUTPUT_BYTES};
 use anyhow::Result;
 use std::path::Path;
-use std::time::Duration;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::warn;
 
-/// Result of running a test against a single mutant
-#[derive(Debug)]
+/// Default minimum timeout floor (`5000 ms`).
+pub const MIN_MUTANT_TIMEOUT_MS: u64 = 5_000;
+
+/// Compute adaptive mutant timeout: `max(4 * baseline_ms, 5000)`.
+pub fn adaptive_timeout_ms(baseline_ms: u64) -> u64 {
+    baseline_ms.saturating_mul(4).max(MIN_MUTANT_TIMEOUT_MS)
+}
+
+/// Result of running a test command against a single mutant or unmodified baseline.
+#[derive(Debug, Clone)]
 pub struct MutantTestResult {
     pub mutant_id: u64,
+    pub verdict: MutantVerdict,
     pub killed: bool,
     pub timed_out: bool,
     pub exit_code: Option<i32>,
     pub duration_ms: u64,
+    pub output_truncated: bool,
     pub output: String,
 }
 
@@ -44,7 +54,7 @@ pub trait TestExecutor: Send + Sync {
     ) -> Result<MutantTestResult>;
 }
 
-/// Default production OS process executor backed by `tokio::process::Command` + RAII sandbox restore.
+/// Default production OS process executor backed by `tokio::process::Command` + RAII restore.
 pub struct ProcessTestExecutor;
 
 #[async_trait::async_trait]
@@ -67,34 +77,31 @@ impl TestExecutor for ProcessTestExecutor {
     }
 }
 
-/// Configuration for the mutation watchdog
+/// Configuration for the mutation watchdog.
 #[derive(Debug, Clone)]
 pub struct WatchdogConfig {
-    /// Maximum time to allow each mutant test run (milliseconds)
-    /// Default: 5000ms (accounts for Jest startup overhead)
+    /// Maximum time allowed per mutant test run (milliseconds).
     pub timeout_ms: u64,
-    /// Maximum number of concurrent mutant test runners
+    /// Maximum number of concurrent mutant test runners.
     pub max_concurrency: usize,
-    /// Test runner command (e.g., "npx", "node")
+    /// Explicit test runner executable (never defaults to `npx --yes jest`).
     pub test_runner: String,
-    /// Test runner arguments (e.g., ["jest", "--testPathPattern"])
+    /// Explicit argv arguments passed to `test_runner`.
     pub test_args: Vec<String>,
 }
 
 impl Default for WatchdogConfig {
     fn default() -> Self {
         Self {
-            timeout_ms: 5000, // 5 seconds per mutant (accounts for Jest startup)
+            timeout_ms: MIN_MUTANT_TIMEOUT_MS,
             max_concurrency: 4,
-            test_runner: "npx".to_string(),
-            test_args: vec!["--yes".to_string(), "jest".to_string(), "--no-coverage".to_string()],
+            test_runner: String::new(),
+            test_args: Vec::new(),
         }
     }
 }
 
-/// Run a single mutant test with timeout protection.
-///
-/// Writes mutated source to a temp file, runs the test, collects result.
+/// Run a single mutant test with timeout protection and RAII file restoration.
 pub async fn run_mutant_test(
     mutant_source: &str,
     original_file: &Path,
@@ -102,12 +109,8 @@ pub async fn run_mutant_test(
     config: &WatchdogConfig,
     working_dir: &Path,
 ) -> Result<MutantTestResult> {
-    let start = std::time::Instant::now();
-
-    // Write mutated source to a temp file (replacing the original)
     let backup = std::fs::read_to_string(original_file)?;
-    
-    // RAII guard to guarantee restoration even on panic/cancellation
+
     struct FileRestoreGuard<'a> {
         file_path: &'a Path,
         content: String,
@@ -117,115 +120,205 @@ pub async fn run_mutant_test(
             let _ = std::fs::write(self.file_path, &self.content);
         }
     }
-    
+
     let _guard = FileRestoreGuard {
         file_path: original_file,
         content: backup,
     };
-    
-    std::fs::write(original_file, mutant_source)?;
 
-    run_mutant_test_with_env(0, test_files, config, working_dir, start).await
+    std::fs::write(original_file, mutant_source)?;
+    let env: Vec<(String, String)> = Vec::new();
+    Ok(execute_argv(
+        &config.test_runner,
+        &config.test_args,
+        test_files,
+        working_dir,
+        &env,
+        config.timeout_ms,
+        0,
+    )
+    .await)
 }
 
-/// Run a test command in an already-prepared super-mutant workspace by setting `CHRONOS_MUTANT_ID`.
+/// Run a test command in an already-prepared Super-Mutant workspace setting `CHRONOS_MUTANT_ID`.
 pub async fn run_super_mutant_id(
     mutant_id: u64,
     test_files: &[&str],
     config: &WatchdogConfig,
     working_dir: &Path,
 ) -> Result<MutantTestResult> {
-    let start = std::time::Instant::now();
-    run_mutant_test_with_env(mutant_id, test_files, config, working_dir, start).await
+    let env = vec![("CHRONOS_MUTANT_ID".to_string(), mutant_id.to_string())];
+    Ok(execute_argv(
+        &config.test_runner,
+        &config.test_args,
+        test_files,
+        working_dir,
+        &env,
+        config.timeout_ms,
+        mutant_id,
+    )
+    .await)
 }
 
-async fn run_mutant_test_with_env(
-    mutant_id: u64,
-    test_files: &[&str],
-    config: &WatchdogConfig,
+/// Execute an argv-only command with `kill_on_drop(true)`, timeout, and `64 KiB` output cap.
+///
+/// Spawn/wait failures ALWAYS return `MutantVerdict::RunnerError` (`killed = false`).
+pub async fn execute_argv(
+    runner: &str,
+    args: &[String],
+    extra_args: &[&str],
     working_dir: &Path,
-    start: std::time::Instant,
-) -> Result<MutantTestResult> {
-    let result = timeout(
-        Duration::from_millis(config.timeout_ms),
-        execute_test_command(
-            &config.test_runner,
-            &config.test_args,
-            test_files,
-            working_dir,
-            if mutant_id > 0 { Some(mutant_id) } else { None },
-        ),
-    )
-    .await;
+    extra_env: &[(String, String)],
+    timeout_ms: u64,
+    mutant_id: u64,
+) -> MutantTestResult {
+    let start = Instant::now();
+    if runner.trim().is_empty() {
+        return MutantTestResult {
+            mutant_id,
+            verdict: MutantVerdict::RunnerError,
+            killed: false,
+            timed_out: false,
+            exit_code: None,
+            duration_ms: 0,
+            output_truncated: false,
+            output: "RunnerError: no test runner configured".to_string(),
+        };
+    }
 
-    let duration_ms = start.elapsed().as_millis() as u64;
+    let mut cmd = Command::new(runner);
+    cmd.args(args)
+        .args(extra_args)
+        .current_dir(working_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
 
-    match result {
-        Ok(Ok((exit_code, output))) => {
-            // Non-zero exit = test failed = mutant KILLED (good!)
-            let killed = exit_code != 0;
-            Ok(MutantTestResult {
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("Mutant runner spawn error for '{}': {}", runner, e);
+            return MutantTestResult {
                 mutant_id,
+                verdict: MutantVerdict::RunnerError,
+                killed: false,
+                timed_out: false,
+                exit_code: None,
+                duration_ms: start.elapsed().as_millis() as u64,
+                output_truncated: false,
+                output: format!("RunnerError: failed to spawn '{runner}': {e}"),
+            };
+        }
+    };
+
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let half_cap = MAX_OUTPUT_BYTES / 2;
+
+    let run_fut = async {
+        let out_f = async {
+            match out_pipe {
+                Some(p) => drain_capped(p, half_cap).await,
+                None => (String::new(), false),
+            }
+        };
+        let err_f = async {
+            match err_pipe {
+                Some(p) => drain_capped(p, half_cap).await,
+                None => (String::new(), false),
+            }
+        };
+        tokio::join!(out_f, err_f, child.wait())
+    };
+
+    let eff_timeout = timeout_ms.max(1);
+    match timeout(Duration::from_millis(eff_timeout), run_fut).await {
+        Ok(((stdout, ot), (stderr, et), Ok(status))) => {
+            let exit_code = status.code().unwrap_or(-1);
+            let killed = exit_code != 0;
+            let combined = combine_capped(&stdout, &stderr, MAX_OUTPUT_BYTES);
+            MutantTestResult {
+                mutant_id,
+                verdict: if killed {
+                    MutantVerdict::Killed
+                } else {
+                    MutantVerdict::Survived
+                },
                 killed,
                 timed_out: false,
                 exit_code: Some(exit_code),
-                duration_ms,
-                output,
-            })
+                duration_ms: start.elapsed().as_millis() as u64,
+                output_truncated: ot || et,
+                output: combined,
+            }
         }
-        Ok(Err(e)) => {
-            warn!("Test execution error: {}", e);
-            // Treat execution errors as killed (defensive)
-            Ok(MutantTestResult {
+        Ok((_, _, Err(e))) => {
+            warn!("Mutant runner wait error for '{}': {}", runner, e);
+            MutantTestResult {
                 mutant_id,
-                killed: true,
+                verdict: MutantVerdict::RunnerError,
+                killed: false,
                 timed_out: false,
                 exit_code: None,
-                duration_ms,
-                output: format!("Error: {}", e),
-            })
+                duration_ms: start.elapsed().as_millis() as u64,
+                output_truncated: false,
+                output: format!("RunnerError: wait failed: {e}"),
+            }
         }
         Err(_) => {
-            // Timeout — treat as killed (infinite loop prevention)
-            warn!("Mutant test timed out after {}ms", config.timeout_ms);
-            Ok(MutantTestResult {
+            let _ = child.kill().await;
+            warn!("Mutant test timed out after {}ms", eff_timeout);
+            MutantTestResult {
                 mutant_id,
+                verdict: MutantVerdict::TimedOut,
                 killed: true,
                 timed_out: true,
                 exit_code: None,
-                duration_ms,
-                output: format!("TIMEOUT after {}ms", config.timeout_ms),
-            })
+                duration_ms: start.elapsed().as_millis() as u64,
+                output_truncated: false,
+                output: format!("TIMEOUT after {eff_timeout}ms"),
+            }
         }
     }
 }
 
-/// Execute the test command and return (exit_code, combined_output)
-async fn execute_test_command(
-    runner: &str,
-    args: &[String],
-    test_files: &[&str],
-    working_dir: &Path,
-    mutant_id: Option<u64>,
-) -> Result<(i32, String)> {
-    let mut cmd = tokio::process::Command::new(runner);
-    cmd.args(args);
-    cmd.args(test_files);
-    cmd.current_dir(working_dir);
-    if let Some(id) = mutant_id {
-        cmd.env("CHRONOS_MUTANT_ID", id.to_string());
+async fn drain_capped<R: AsyncRead + Unpin>(mut reader: R, cap: usize) -> (String, bool) {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut truncated = false;
+    while let Ok(n) = reader.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        if kept.len() < cap {
+            let take = n.min(cap - kept.len());
+            kept.extend_from_slice(&buf[..take]);
+            truncated |= take < n;
+        } else {
+            truncated = true;
+        }
     }
-    cmd.stdout(std::process::Stdio::piped());
-    cmd.stderr(std::process::Stdio::piped());
+    let (text, cut) = utf8_safe_truncate_bytes(&kept, cap);
+    (text, truncated || cut)
+}
 
-    let output = cmd.output().await?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    let combined = format!("{}\n{}", stdout, stderr);
-    let exit_code = output.status.code().unwrap_or(-1);
-
-    Ok((exit_code, combined))
+fn combine_capped(stdout: &str, stderr: &str, max_bytes: usize) -> String {
+    if stderr.is_empty() {
+        return stdout.to_string();
+    }
+    if stdout.is_empty() {
+        return stderr.to_string();
+    }
+    let mut combined = String::with_capacity((stdout.len() + stderr.len() + 1).min(max_bytes));
+    combined.push_str(stdout);
+    combined.push('\n');
+    combined.push_str(stderr);
+    let (safe, _) = utf8_safe_truncate_bytes(combined.as_bytes(), max_bytes);
+    safe
 }
 
 #[cfg(test)]
@@ -233,10 +326,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_watchdog_config_defaults() {
+    fn test_watchdog_config_has_no_hardcoded_npx_jest() {
         let config = WatchdogConfig::default();
-        assert_eq!(config.timeout_ms, 5000);
+        assert_eq!(config.timeout_ms, MIN_MUTANT_TIMEOUT_MS);
         assert_eq!(config.max_concurrency, 4);
-        assert!(config.test_args.contains(&"jest".to_string()));
+        assert!(config.test_runner.is_empty());
+        assert!(config.test_args.is_empty());
+    }
+
+    #[test]
+    fn test_adaptive_timeout_formula() {
+        assert_eq!(adaptive_timeout_ms(0), 5_000);
+        assert_eq!(adaptive_timeout_ms(500), 5_000);
+        assert_eq!(adaptive_timeout_ms(2_000), 8_000);
+        assert_eq!(adaptive_timeout_ms(u64::MAX), u64::MAX);
+    }
+
+    #[tokio::test]
+    async fn test_spawn_error_is_runner_error_never_killed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let res = execute_argv(
+            "chronos_nonexistent_binary_zz9911",
+            &[],
+            &[],
+            tmp.path(),
+            &[],
+            2_000,
+            7,
+        )
+        .await;
+        assert_eq!(res.verdict, MutantVerdict::RunnerError);
+        assert!(!res.killed, "spawn failure must NEVER be marked killed!");
+        assert!(!res.timed_out);
+        assert!(res.exit_code.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_empty_runner_is_runner_error_never_killed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let res = execute_argv("", &[], &[], tmp.path(), &[], 2_000, 3).await;
+        assert_eq!(res.verdict, MutantVerdict::RunnerError);
+        assert!(!res.killed);
     }
 }
