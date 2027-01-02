@@ -389,7 +389,14 @@ fn finalize_report(
     coverage: CoverageReport,
     residual_unknowns: Vec<String>,
 ) -> ChangedMutationReport {
-    let scores = MutationScores::compute(outcomes.iter().map(|o| o.verdict));
+    let mut scores = MutationScores::compute(outcomes.iter().map(|o| o.verdict));
+    if matches!(
+        status,
+        ChangedMutationStatus::BaselineFailed | ChangedMutationStatus::RunnerError
+    ) {
+        scores.executed_mutation_score = 0.0;
+        scores.effective_mutation_score = 0.0;
+    }
     let exit_code = status.exit_code(config.fail_on_unverified);
     ChangedMutationReport {
         meta: VerifyMeta {
@@ -552,5 +559,51 @@ mod tests {
             vec!["test", "-p", "demo", "--lib", "--no-run", "--message-format=json"]
         );
         assert_eq!(extract_cargo_filter_args(&args), vec!["test_a"]);
+    }
+
+    #[test]
+    fn test_finalize_report_zeroes_scores_on_error_statuses() {
+        let cfg = ChangedMutationConfig::default();
+        let outcomes = vec![
+            MutantOutcome {
+                id: 1,
+                file: "src/a.rs".into(),
+                line: 1,
+                description: "killed".into(),
+                verdict: MutantVerdict::Killed,
+                detail: None,
+            },
+            MutantOutcome {
+                id: 2,
+                file: "src/b.py".into(),
+                line: 1,
+                description: "spawn err".into(),
+                verdict: MutantVerdict::RunnerError,
+                detail: Some("spawn failed".into()),
+            },
+        ];
+        for status in [
+            ChangedMutationStatus::BaselineFailed,
+            ChangedMutationStatus::RunnerError,
+        ] {
+            let report = finalize_report(
+                status,
+                &cfg,
+                "HEAD",
+                vec!["src/a.rs".into(), "src/b.py".into()],
+                vec![],
+                outcomes.clone(),
+                MutationTiming::default(),
+                CoverageReport::default(),
+                vec![],
+            );
+            assert_eq!(report.executed_mutation_score, 0.0);
+            assert_eq!(report.effective_mutation_score, 0.0);
+            assert_eq!(report.scores.executed_mutation_score, 0.0);
+            assert_eq!(report.scores.effective_mutation_score, 0.0);
+            assert_eq!(report.scores.killed, 1);
+            assert_eq!(report.scores.runner_error, 1);
+            assert_eq!(report.exit_code, 1);
+        }
     }
 }

@@ -58,9 +58,10 @@ pub struct MutationScores {
     pub uncovered: usize,
     pub compile_error: usize,
     pub runner_error: usize,
-    /// `detected / (detected + survived)` (`1.0` when denominator is `0`).
+    /// `detected / (detected + survived)` (`0.0` when denominator is `0` and `runner_error > 0`, else `1.0`).
     pub executed_mutation_score: f32,
-    /// `detected / (detected + survived + uncovered)` — primary gate vs `--threshold`.
+    /// `detected / (detected + survived + uncovered)` — primary gate vs `--threshold`
+    /// (`0.0` when denominator is `0` and `runner_error > 0`, else `1.0`).
     pub effective_mutation_score: f32,
 }
 
@@ -91,12 +92,12 @@ impl MutationScores {
         let eff_denom = exec_denom + uncovered;
 
         let executed_mutation_score = if exec_denom == 0 {
-            1.0
+            if runner_error > 0 { 0.0 } else { 1.0 }
         } else {
             detected as f32 / exec_denom as f32
         };
         let effective_mutation_score = if eff_denom == 0 {
-            1.0
+            if runner_error > 0 { 0.0 } else { 1.0 }
         } else {
             detected as f32 / eff_denom as f32
         };
@@ -244,6 +245,21 @@ mod tests {
         let empty = MutationScores::compute([]);
         assert_eq!(empty.executed_mutation_score, 1.0);
         assert_eq!(empty.effective_mutation_score, 1.0);
+    }
+
+    #[test]
+    fn test_scores_zero_denom_with_runner_error_is_zero() {
+        let only_errors =
+            MutationScores::compute([MutantVerdict::RunnerError, MutantVerdict::RunnerError]);
+        assert_eq!(only_errors.runner_error, 2);
+        assert_eq!(only_errors.executed_mutation_score, 0.0);
+        assert_eq!(only_errors.effective_mutation_score, 0.0);
+
+        let mixed_no_exec =
+            MutationScores::compute([MutantVerdict::Uncovered, MutantVerdict::RunnerError]);
+        assert_eq!(mixed_no_exec.runner_error, 1);
+        assert_eq!(mixed_no_exec.executed_mutation_score, 0.0);
+        assert_eq!(mixed_no_exec.effective_mutation_score, 0.0);
     }
 
     #[test]

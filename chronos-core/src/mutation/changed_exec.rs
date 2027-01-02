@@ -347,6 +347,8 @@ async fn run_cargo_no_run(
     if bins.is_empty() { (ms, None) } else { (ms, Some(bins)) }
 }
 
+type ScriptWaveBatchItem = (Arc<MutantSandbox>, Arc<Vec<String>>, Vec<(usize, usize)>);
+
 pub(crate) async fn run_script_group(
     workspace_root: &Path,
     cmd: &PlannedCommand,
@@ -375,42 +377,65 @@ pub(crate) async fn run_script_group(
 
     let timeout_ms = adaptive_timeout_ms(timing.baseline_total_ms);
     let waves = pack_group_waves(targets);
-    let sem = Arc::new(Semaphore::new(config.max_concurrency.max(1)));
+    let max_conc = config.max_concurrency.max(1);
+    let sem = Arc::new(Semaphore::new(max_conc));
+    let mut wave_iter = waves.into_iter().peekable();
 
-    for (overlays_idx, wave_refs) in waves {
+    while wave_iter.peek().is_some() {
+        // Batch up to `max_conc` waves so overlapping single-mutant waves run concurrently
+        // while keeping live sandbox tempdirs bounded by `max_concurrency`.
         let sb_start = Instant::now();
-        let overlays: Vec<(PathBuf, String)> = overlays_idx
-            .iter()
-            .map(|(fi, s)| (targets[*fi].abs_path.clone(), s.clone()))
-            .collect();
-        let sandbox = match MutantSandbox::create_multi(&overlays, workspace_root, &[]) {
-            Ok(sb) => Arc::new(sb),
-            Err(e) => {
-                unknowns.push(format!("{} sandbox error: {e}", cmd.language));
-                push_refs_verdict(targets, &wave_refs, outcomes, MutantVerdict::RunnerError, Some(&e.to_string()));
-                continue;
-            }
-        };
+        let mut batch: Vec<ScriptWaveBatchItem> = Vec::new();
+        for _ in 0..max_conc {
+            let Some((overlays_idx, wave_refs)) = wave_iter.next() else {
+                break;
+            };
+            let overlays: Vec<(PathBuf, String)> = overlays_idx
+                .iter()
+                .map(|(fi, s)| (targets[*fi].abs_path.clone(), s.clone()))
+                .collect();
+            let sandbox = match MutantSandbox::create_multi(&overlays, workspace_root, &[]) {
+                Ok(sb) => Arc::new(sb),
+                Err(e) => {
+                    unknowns.push(format!("{} sandbox error: {e}", cmd.language));
+                    push_refs_verdict(targets, &wave_refs, outcomes, MutantVerdict::RunnerError, Some(&e.to_string()));
+                    continue;
+                }
+            };
+            let sb_args = Arc::new(build_sandbox_script_args(
+                &cmd.language,
+                &args,
+                workspace_root,
+                &sandbox.working_dir,
+            ));
+            batch.push((sandbox, sb_args, wave_refs));
+        }
         timing.sandbox_ms = timing.sandbox_ms.saturating_add(sb_start.elapsed().as_millis() as u64);
+        if batch.is_empty() {
+            continue;
+        }
 
-        let sb_args = remap_args_for_sandbox(&args, workspace_root, &sandbox.working_dir);
         let exec_start = Instant::now();
-        let handles: Vec<_> = wave_refs
-            .iter()
-            .map(|&(fi, mi)| {
+        let mut handles = Vec::new();
+        for (sandbox, sb_args, wave_refs) in &batch {
+            for &(fi, mi) in wave_refs {
                 let id = targets[fi].mutants[mi].id;
                 let sem = sem.clone();
                 let prog = program.clone();
                 let sb_args = sb_args.clone();
                 let cwd = sandbox.working_dir.clone();
-                tokio::spawn(async move {
+                let is_python = cmd.language == "python";
+                handles.push(tokio::spawn(async move {
                     let _permit = sem.acquire().await.expect("semaphore closed");
-                    let env = vec![("CHRONOS_MUTANT_ID".to_string(), id.to_string())];
+                    let mut env = vec![("CHRONOS_MUTANT_ID".to_string(), id.to_string())];
+                    if is_python {
+                        env.push(("PYTHONDONTWRITEBYTECODE".to_string(), "1".to_string()));
+                    }
                     let res = execute_argv(&prog, &sb_args, &[], &cwd, &env, timeout_ms, id).await;
                     (fi, mi, res)
-                })
-            })
-            .collect();
+                }));
+            }
+        }
         for h in handles {
             if let Ok((fi, mi, res)) = h.await {
                 let m = &targets[fi].mutants[mi];
@@ -424,10 +449,24 @@ pub(crate) async fn run_script_group(
                 });
             }
         }
+        drop(batch);
         timing.mutant_exec_ms = timing.mutant_exec_ms.saturating_add(exec_start.elapsed().as_millis() as u64);
     }
 
     timing
+}
+
+fn build_sandbox_script_args(language: &str, args: &[String], ws: &Path, sb: &Path) -> Vec<String> {
+    let mut sb_args = remap_args_for_sandbox(args, ws, sb);
+    if language == "python" {
+        let pos = sb_args
+            .iter()
+            .position(|a| a == "--")
+            .unwrap_or(sb_args.len());
+        sb_args.insert(pos, "no:cacheprovider".to_string());
+        sb_args.insert(pos, "-p".to_string());
+    }
+    sb_args
 }
 
 fn resolve_script_program(workspace_root: &Path, cmd: &PlannedCommand) -> (String, Vec<String>) {
@@ -524,6 +563,24 @@ fn push_refs_verdict(
             verdict,
             detail: detail.map(str::to_string),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_sandbox_script_args_python_disables_cacheprovider() {
+        let ws = Path::new("/ws");
+        let sb = Path::new("/sb");
+        let args = vec!["run".into(), "pytest".into(), "--".into(), "test_calc.py".into()];
+        assert_eq!(
+            build_sandbox_script_args("python", &args, ws, sb),
+            vec!["run", "pytest", "-p", "no:cacheprovider", "--", "test_calc.py"]
+        );
+        let js_args = vec!["jest.js".into(), "--runInBand".into(), "--".into(), "a.test.js".into()];
+        assert_eq!(build_sandbox_script_args("jest", &js_args, ws, sb), js_args);
     }
 }
 

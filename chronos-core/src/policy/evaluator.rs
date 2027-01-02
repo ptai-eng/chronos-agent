@@ -690,7 +690,7 @@ pub(crate) fn build_forbidden_import_violation(
             from_symbol: None,
             to_file: to_file.map(str::to_string),
             to_layer: None,
-            to_symbol: None,
+            to_symbol: to_file.is_none().then(|| target_display.to_string()),
             edge_kind: edge_kind.to_string(),
             provenance: provenance.map(str::to_string),
             line,

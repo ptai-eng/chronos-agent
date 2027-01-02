@@ -12,7 +12,7 @@
 //! - Resolving shared `CARGO_TARGET_DIR = <workspace_root>/.chronos/mutant-target`
 //!   (validated non-symlink inside `.chronos`; caller falls back to `<sandbox>/target`).
 
-use crate::ast::atomic_writer::is_symlink_or_reparse_point;
+use crate::ast::atomic_writer::{is_symlink_or_reparse_point, meta_is_symlink_or_reparse};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -293,10 +293,18 @@ fn dir_size_capped(dir: &Path, limit: u64) -> Result<u64> {
     while let Some(cur) = stack.pop() {
         for entry in std::fs::read_dir(&cur)? {
             let entry = entry?;
-            let meta = entry.metadata()?;
+            let path = entry.path();
+            let ft = entry.file_type()?;
+            if ft.is_symlink() {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path)?;
+            if meta_is_symlink_or_reparse(&meta) {
+                continue;
+            }
             if meta.is_dir() {
-                stack.push(entry.path());
-            } else {
+                stack.push(path);
+            } else if meta.is_file() {
                 total = total.saturating_add(meta.len());
                 if total > limit {
                     return Ok(total);
@@ -540,5 +548,46 @@ mod tests {
         std::fs::write(deps.join("fake.rlib"), b"x").unwrap();
         let (_, cold_second) = resolve_shared_cargo_target_dir(tmp.path(), false);
         assert!(!cold_second);
+    }
+
+    #[test]
+    fn test_dir_size_capped_skips_links_and_counts_regular_files() {
+        let outside = tempfile::tempdir().unwrap();
+        let big = outside.path().join("big.bin");
+        std::fs::write(&big, vec![0u8; 4096]).unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let small = tmp.path().join("small.bin");
+        std::fs::write(&small, vec![1u8; 128]).unwrap();
+
+        let link_dst = tmp.path().join("linked_outside");
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(outside.path(), &link_dst).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_dir(outside.path(), &link_dst).is_ok()
+            || std::process::Command::new("cmd")
+                .args([
+                    "/D",
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &strip_verbatim_prefix(link_dst.clone()).to_string_lossy(),
+                    &strip_verbatim_prefix(outside.path().to_path_buf()).to_string_lossy(),
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        #[cfg(not(any(unix, windows)))]
+        let linked = false;
+
+        let measured = dir_size_capped(tmp.path(), 1024).unwrap();
+        if linked {
+            let _ = std::fs::remove_dir(&link_dst).or_else(|_| std::fs::remove_file(&link_dst));
+        }
+        assert_eq!(
+            measured, 128,
+            "dir_size_capped must ignore symlinks/junctions and count only regular files"
+        );
     }
 }

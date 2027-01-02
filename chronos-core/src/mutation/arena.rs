@@ -273,7 +273,13 @@ impl<'g> MutationArena<'g> {
         let compile_errors = mutants.iter().filter(|m| m.verdict == MutantVerdict::CompileError).count();
         let runner_errors = mutants.iter().filter(|m| m.verdict == MutantVerdict::RunnerError).count();
         let denom = killed + survived;
-        let score = if denom > 0 { killed as f32 / denom as f32 } else { 1.0 };
+        let score = if denom > 0 {
+            killed as f32 / denom as f32
+        } else if runner_errors > 0 {
+            0.0
+        } else {
+            1.0
+        };
         let passed = runner_errors == 0 && score >= self.threshold;
 
         let surviving_details: Vec<SurvivingMutantInfo> = mutants

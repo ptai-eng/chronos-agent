@@ -42,7 +42,10 @@ fn real_main() -> Result<()> {
     let cli = Cli::parse();
 
     let log_level = if cli.verbose { Level::DEBUG } else { Level::WARN };
-    let subscriber = FmtSubscriber::builder().with_max_level(log_level).finish();
+    let subscriber = FmtSubscriber::builder()
+        .with_max_level(log_level)
+        .with_writer(std::io::stderr)
+        .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
     let workspace = chronos_core::session::normalize_workspace_root(&cli.workspace);
